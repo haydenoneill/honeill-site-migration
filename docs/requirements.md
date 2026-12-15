@@ -1,0 +1,202 @@
+# Honeill Site Migration: requirements
+
+- **Stage:** Requirements (draft for review) · **Last updated:** 2026-12-15
+
+## Problem
+
+Developers copy WordPress sites between local, staging and live all the time: pull live down to work on it, push a finished build up, move a site to a new host. The tool most agencies use for this, WP Migrate, does the job but:
+
+- **is slow** on big databases and media libraries;
+- **fails with no reason given**, part-way through, leaving no clue what to fix;
+- **can break the site it writes to**, with no simple way back;
+- **shows percentages that aren't true** (jumping, stalling, sitting at 99%);
+- keeps push, pull, media, themes and plugins behind a paid licence.
+
+Honeill Site Migration does the same jobs, all of it free, and is built around the four problems above: fast, honest about what it is doing, never leaves a site half-written, and always says what went wrong and what to do about it.
+
+## Users
+
+- **Hayden and Canny Creative first:** pulling live sites to Local, pushing builds to SiteGround staging and live, moving client sites between hosts.
+- **Then the public, through WordPress.org:** developers and agencies doing the same, and site owners moving host who are less technical.
+
+## Comparable products
+
+| Product | Does well | Where this differs |
+|---|---|---|
+| WP Migrate (WP Engine) | Push and pull between two installs, serialised find and replace, profiles, WP-CLI | Free throughout; resumable and faster transfers; real progress; a reason for every failure; automatic backup and rollback |
+| WP Synchro | Free database push and pull, encrypted direct transfer | Files are paid there; free here |
+| All-in-One WP Migration, Duplicator | One-file export and import for moving host | Same export/import, plus live push and pull |
+| Migrate Guru | No size limits (runs on its own servers) | No third-party server: data only goes between the two sites |
+
+## Learning objectives
+
+- Serialised and nested data handling (PHP serialisation, JSON, page-builder data) and proving it correct with tests.
+- Resumable, chunked jobs within shared-hosting limits.
+- Authenticated, signed server-to-server requests and the threat model for a plugin that can overwrite a site.
+- Atomic database swaps and rollback.
+- Measuring and reporting progress honestly.
+
+## Functional requirements
+
+Everything below is version 1. "Must" means 1.0.0 does not ship without it.
+
+### Starting point: everything WP Migrate (Lite and Pro) does
+
+Version 1 does all of this, free, before any of the improvements below. Where WP Migrate's way causes problems, the improvement is noted.
+
+| ID | WP Migrate feature | Here | Priority |
+|---|---|---|---|
+| B1 | Push, pull, export, import, find and replace as the five actions | The same five, plus rollback | Must |
+| B2 | Choose tables; exclude post types | Same. **Improved:** WP Migrate deletes the post types you leave out from the receiving site; here, leaving a post type out leaves the receiving site's copies untouched by default, with deleting them as an explicit choice | Must |
+| B3 | Leave out spam comments, revisions and transients | Same, plus trashed posts, orphaned meta and expired data | Must |
+| B4 | GUIDs not replaced by default, with an option to replace them | Same | Must |
+| B5 | Find and replace: serialised data, case sensitivity, regular expressions, preview, skip chosen columns | Same, plus JSON, escaped and encoded forms (F1–F3) | Must |
+| B6 | Back up before migrating: all tables, chosen tables, or the tables being migrated | Same, plus files being replaced, and one-click rollback (S2, S3) | Must |
+| B7 | Compatibility mode: other plugins don't load during migration requests, chosen ones can | Same, on by default, with the list of allowed plugins per site | Must |
+| B8 | Profiles, the last 10 migrations saved automatically | Same, plus W1–W1d | Must |
+| B9 | Full-site export as a ZIP (database, media, themes, plugins, other files), without needing a new address | Same, and the ZIP imports into Local by drag and drop as WP Migrate's does | Must |
+| B10 | WordPress core files in an export | Same, as a choice | Should |
+| B11 | Gzipped SQL export | Same | Must |
+| B12 | Multisite: whole network; a subsite to a single site; a single site into a network; a subsite from one network to another | Same (replaces W4) | Must |
+| B13 | WP-CLI: push, pull, export, import, find and replace, settings | Same, plus profiles and rollback (W2) | Must |
+
+### Connecting sites
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| C1 | Connect two sites with the plugin on both | Given the other site's address and connection key, when I connect, then the plugin checks both sites can talk and shows each one's WordPress, PHP, MySQL, table prefix, sizes and limits before anything runs | Must |
+| C2 | Push and pull | Either site can start a push to, or a pull from, the other | Must |
+| C3 | Sites the other can't reach | Given a Local site that live can't reach, when I pull from live, then it works (the local site makes every request); pushing from live to local is not offered, with the reason | Must |
+| C4 | Password-protected staging | Basic-auth credentials can be given for the other site | Must |
+| C5 | Key management | The connection key can be copied, regenerated (old one stops working at once) and push and pull can each be turned off per site | Must |
+| C6 | Saved connections | Connections are saved by name; keys and passwords stored encrypted at rest | Must |
+
+### What can be moved
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| M0 | Full choice for every part | For the database and each kind of file below, the person chooses: **everything**, **only what changed** (not on the other site, or different there), or **chosen items only** (picked from a list of what the site has, with search). The choices combine, e.g. only changed files within chosen folders. Every choice is saved in profiles and available in WP-CLI | Must |
+| M1 | Database | Everything, only tables that changed (row count or checksum differs from the other site), or chosen tables included or excluded, by list or pattern; data from post types, revisions, transients, spam and trashed comments can be left out | Must |
+| M2 | Media | Everything, only changed files, or chosen year/month folders or files; also by date (newer than) | Must |
+| M3 | Themes | Everything, only changed, the active theme (and its parent) only, or chosen themes | Must |
+| M4 | Plugins | Everything, only changed, active only, or chosen plugins; this plugin is never overwritten | Must |
+| M5 | Must-use plugins | Everything, only changed, or chosen ones | Must |
+| M6 | Other wp-content files and folders | Everything, only changed, or chosen files and folders (e.g. languages, fonts, custom folders); caches and backups left out by default | Must |
+| M7 | WordPress root files | Chosen files such as `.htaccess` and `robots.txt`; `wp-config.php` never sent unless chosen explicitly, with a warning | Should |
+| M8 | Ignore rules per part | Each part (media, themes, plugins, must-use plugins, other files) has its own ignore list written like a `.gitignore` (`node_modules/`, `*.map`, `!dist/`, `**/.cache/`), plus a size limit (e.g. nothing over 500 MB) | Must |
+| M8a | Where ignore rules are kept | Ignore lists are saved in profiles, and as defaults per connection and per site, so they apply without setting them each time; a profile can add to or replace the defaults | Must |
+| M8b | Ignore files in the folder | A `.migrateignore` file in a theme, plugin or folder is followed, and its `.gitignore` can be followed too (a choice per part), so a theme's own build cache is never sent | Must |
+| M8c | Sensible starting rules | New sites start with `.git/`, `node_modules/`, `.DS_Store`, `*.log` and common cache and backup folders ignored; the starting rules can be changed | Must |
+| M8d | Seeing what is ignored | Before sending, the list shows what each rule left out (count and size), so a rule that ignores too much is obvious | Must |
+| M9 | How "changed" is worked out | Files are compared by size, then by hash where sizes match; the comparison is listed (new, different, missing on this side) and can be reviewed and edited before sending | Must |
+| M10 | Delete on the other side | Optionally remove files on the receiving site that the sending site doesn't have, listed before confirming | Should |
+
+### Find and replace
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| F1 | Address and path replaced automatically | Site URL (with and without `www`, `http`/`https`, protocol-relative, JSON-escaped and URL-encoded forms) and file path are replaced without being typed | Must |
+| F2 | Custom find and replace | Any number of extra pairs, optional regular expressions, optional case sensitivity | Must |
+| F3 | Safe with stored data | Serialised PHP (nested, objects), JSON and base64-encoded values are unpacked, replaced and repacked; a value that can't be safely changed is left as it is and listed | Must |
+| F4 | Run on its own | Find and replace on the current site with no migration, with a preview | Must |
+| F5 | Preview | A dry run lists tables, rows and a sample of each change before anything is written | Must |
+
+### Export and import
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| E1 | Export | The same choices as a push, saved as one archive (database and files) or a database-only `.sql` (optionally gzipped) | Must |
+| E2 | Import | An archive or `.sql` from this plugin, or a plain `.sql` from elsewhere, imported with the same find and replace and safety as a pull | Must |
+| E3 | Big files | Uploads in chunks that resume; an archive can also be read from a folder on the server for files too big to upload | Must |
+| E4 | Blank server | Given an export and its installer file uploaded to a server with no WordPress, when the installer is opened, then it asks for the database details and the new address and installs the site with the same find and replace, checks and progress as an import | Must |
+| E4a | Installer security | The installer only works with a password set when the export was made, has a random file name, refuses to run once the site is installed, and deletes itself and the export when finished (and tells the person to check they are gone) | Must |
+
+### Safety
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| S1 | Nothing half-written | Incoming tables are written under a temporary prefix and swapped in only when all of them have arrived and been checked; files are written to a temporary folder and moved into place at the end | Must |
+| S2 | Backup first | Before a pull or import overwrites anything, the tables and files it will replace are backed up, on by default | Must |
+| S3 | Rollback | The last migration into a site can be rolled back from its screen and from WP-CLI | Must |
+| S4 | Kept on the receiving site | This plugin's settings and connections, the receiving site's address, and chosen options (e.g. active plugins, blog visibility) are kept | Must |
+| S5 | Logged-in user | The person running a pull stays logged in afterwards, or is told exactly what to log in with | Must |
+| S6 | Checks before starting | Disk space, PHP and MySQL versions, charset and collation, table prefix, multisite type and file permissions are checked; anything that would fail stops the migration before it starts, with the reason | Must |
+| S7 | Confirmation | What will be overwritten is named on the confirmation, with the receiving site's address shown prominently | Must |
+
+### Speed and reliability
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| R1 | Chunked and resumable | Every step works in chunks sized to the hosts' limits, adapts the chunk size to how long the last one took, and resumes where it stopped after a timeout, a closed tab or a dropped connection | Must |
+| R2 | Retries | A failed request is retried with back-off before the migration is stopped | Must |
+| R3 | Background | A migration keeps running with the tab closed, with pause, resume and cancel | Should |
+| R4 | Compression | Data is compressed in transit where both servers support it | Must |
+| R5 | Performance target | A full pull of a site with a large database and a heavy media library, which takes WP Migrate about 45 minutes in Hayden's experience, takes under half that. Measured by us on a generated test site of that size on staging, with WP Migrate timed on the same site; results in `docs/benchmarks.md` | Must |
+
+### Honest progress and errors
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| P1 | True progress | Progress is measured in what is known up front (rows and bytes per step, counted before starting) and shown per step: "Database: 1.2 of 3.4 GB, table wp_postmeta", with time elapsed; no estimate is shown until there is enough data for it | Must |
+| P2 | Every failure explained | A failure says which step, which site, what happened (the HTTP status, PHP error or MySQL message) and what to do; there is no "something went wrong" | Must |
+| P3 | Logs | Every migration has a log (shared logger, verbosity as in the plugin standard) that can be downloaded, with keys and passwords removed | Must |
+| P4 | History | A list of past migrations with what was moved, how long it took and how it ended | Must |
+| P5 | Notifications | An email when a background migration ends | Could |
+
+### Workflow
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| W1 | Profiles | Every choice in a migration (direction, connection, each part's everything / changed / chosen, exclusions, find and replace pairs, after-migration actions) is saved as a named profile | Must |
+| W1a | Running a profile | A profile runs again in one click from the profile list, still with the checks and the confirmation naming the site it will overwrite; it also runs from WP-CLI by name | Must |
+| W1b | Managing profiles | Profiles can be edited, duplicated, renamed and deleted; the list shows each one's connection, direction and when it last ran and how it ended | Must |
+| W1c | Profiles that still fit | If a chosen table, folder, theme or plugin no longer exists, the profile says so before running instead of failing part-way | Must |
+| W1d | Sharing profiles | Profiles export and import as a file (connection keys and passwords never included), so a team or another site can use the same set-up | Should |
+| W2 | WP-CLI | Push, pull, export, import, find and replace, profiles and rollback all work from WP-CLI, with the same options | Must |
+| W3 | After a migration | Clear caches (popular cache plugins and the object cache), flush permalinks, and optionally run chosen actions | Must |
+| W5 | Developer hooks | Actions and filters before and after each step, documented as public API | Must |
+
+## Non-functional requirements
+
+- **Security:** every request between sites is signed with the connection key (HMAC), carries a timestamp and a one-time nonce, and is refused if old or replayed; HTTPS required except to local development addresses; only administrators can use the plugin; nothing is reachable without a valid signature; no data passes through any third-party server. A threat model is written before the transfer code.
+- **Accessibility:** WCAG 2.2 AA; progress announced to screen readers without flooding them.
+- **Performance:** see R5; no work on front-end page loads.
+- **Reliability:** S1–S3; tests for every find and replace case, for resuming at every step, and for rollback.
+- **Privacy:** no data leaves the two sites. Telemetry as in the other plugins: the basic opt-in (active installs, versions), and a separate opt-in for feature counts (e.g. migrations run and how they ended); never site content or addresses.
+- **Compatibility:** PHP 8.1 or later; WordPress per the plugin standard; MySQL 5.7+ and MariaDB 10.4+; Apache, Nginx and LiteSpeed; SiteGround tested first.
+- **Maintainability:** the plugin standard, ADR 0013 naming and structure, shared files kept in step with the other plugins.
+
+## Out of scope
+
+- Scheduled backups to cloud storage (this is a migration tool, not a backup service).
+- Merging content changes from two sites (two-way sync).
+- Paid tiers or licences.
+- Anything not listed here for now. Version 1 is complete as we understand complete today; features found or asked for later are added in later releases.
+
+## Constraints
+
+- GPL-2.0-or-later and WordPress.org guidelines (no locked features, no licence checks).
+- No code is copied from WP Migrate or other plugins; its name and branding are not used.
+- Shared hosting limits: request time limits, memory, upload size and security firewalls.
+
+## Dependencies and risks
+
+| Risk / dependency | Impact | Mitigation |
+|---|---|---|
+| A migration damages a live site | Severe | S1–S3, confirmation naming the target, tests, staging-first rollout |
+| The connection is abused to read or overwrite a site | Severe | Signed requests, replay protection, per-site push/pull switches, threat model and security review before release |
+| Host firewalls block requests between sites | High | Detect and name the block, document the fix per host, small request sizes |
+| Find and replace corrupts data | High | Test suite of real-world data (page builders, ACF, WooCommerce) before release |
+| Scope is very large | High | Milestones in order: database, find and replace, safety, files, export/import, CLI, multisite |
+
+## Decisions (15 December 2026)
+
+1. PHP 8.1 or later.
+2. Moving to a blank server is in version 1 (E4, E4a).
+3. No benchmarking by Hayden: the R5 baseline is his experience (about 45 minutes for a large database and heavy media library), checked by us against WP Migrate on a generated test site.
+4. Telemetry as in the other plugins: basic opt-in, plus a separate opt-in for feature counts.
+5. Version 1 is complete as complete means today; more can be added in later releases as it is found.
+
+## Open questions
+
+None.

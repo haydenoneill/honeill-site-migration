@@ -1,7 +1,7 @@
 # 0008: Local-compatible ZIP by our own streaming writer, plus an encrypted .hsm archive
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context

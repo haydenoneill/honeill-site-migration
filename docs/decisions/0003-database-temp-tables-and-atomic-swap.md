@@ -1,7 +1,7 @@
 # 0003: Temp tables, one atomic RENAME with a lock timeout, old tables as the backup
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context
@@ -27,7 +27,7 @@ Option 3.
 - `wp_cache_flush()` straight after, in the same request.
 - Drift since Plan is checked first (ADR 0011).
 - Temp tables are InnoDB whatever the source engine. For every swapped table, `AUTO_INCREMENT` is set during the commit to the larger of the temp table's and the live table's counters, so order numbers never go backwards or reuse an ID.
-- Old tables are the backup; rollback is the reverse rename. Retention: at most 2 backups per site, each up to 7 days (proposed R6 amendment).
+- Old tables are the backup; rollback is the reverse rename. Retention: at most 2 backups per site, each up to 7 days (R6).
 
 ## Reasons
 

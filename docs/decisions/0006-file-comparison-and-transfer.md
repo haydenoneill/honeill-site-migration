@@ -1,7 +1,7 @@
 # 0006: Manifest tables, lazy hashing, staged files with final permissions, whole-folder swaps for code
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context
@@ -47,7 +47,7 @@ Option 3.
 
 ## Implications
 
-- **Security:** T6, T7 (amended T6.3, T7.4).
+- **Security:** T6, T7.
 - **Performance:** the main reason R5 is reachable.
 - **Operations:** the hash cache grows with the file count.
 

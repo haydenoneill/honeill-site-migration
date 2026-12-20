@@ -1,7 +1,7 @@
 # 0004: Rows travel as raw bytes in JSON lines, written idempotently, never as SQL
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context

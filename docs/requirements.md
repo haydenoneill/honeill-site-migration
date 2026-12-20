@@ -1,6 +1,6 @@
 # Honeill Site Migration: requirements
 
-- **Stage:** Requirements (signed off by Hayden, 2026-12-20; amendments RA1–RA7 below proposed after the independent reviews, awaiting sign-off) · **Last updated:** 2026-12-20
+- **Stage:** Requirements (signed off by Hayden, 2026-12-20, including the changes after three independent reviews) · **Last updated:** 2026-12-20
 
 ## Problem
 
@@ -67,12 +67,12 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 
 | ID | Requirement | Acceptance criteria | Priority |
 |---|---|---|---|
-| C1 | Connect two sites with the plugin on both | Given the other site's address and connection key, when I connect, then the plugin checks both sites can talk and shows each one's WordPress, PHP, MySQL, table prefix, sizes and limits before anything runs | Must |
+| C1 | Connect two sites with the plugin on both | Given a pairing code shown on the other site (it works once and expires after 30 minutes), when I enter it, then the plugin checks both sites can talk and shows each one's WordPress, PHP, MySQL, table prefix, sizes and limits before anything runs | Must |
 | C2 | Push and pull | Either site can start a push to, or a pull from, the other | Must |
 | C3 | Sites the other can't reach | Given a Local site that live can't reach, when I pull from live, then it works (the local site makes every request); pushing from live to local is not offered, with the reason | Must |
 | C4 | Password-protected staging | Basic-auth credentials can be given for the other site | Must |
-| C5 | Key management | The connection key can be copied, regenerated (old one stops working at once) and push and pull can each be turned off per site | Must |
-| C6 | Saved connections | Connections are saved by name; keys and passwords stored encrypted at rest | Must |
+| C5 | Managing connections | Each site lists its connections and can remove or re-pair each one on its own (the old secret stops working at once); for each connection it chooses whether to accept pushes from it and whether to serve pulls to it, both off at first | Must |
+| C6 | Saved connections | Connections are saved by name; connection secrets and passwords stored encrypted at rest | Must |
 | C7 | Turning things off in settings | Each site's settings tab can turn off any action for that site, per direction and per part: e.g. refuse a database push into this site, refuse a pull of its media, no import, no find and replace on its own, no export. Given live refuses database pushes, when a local site tries to push its database to live, then the push is refused by live before anything is sent, and the local site shows which setting on which site refused it | Must |
 | C7a | Turning things off in code | The same switches can be set in code (constants in `wp-config.php` and a filter), so they hold whatever is chosen in the admin; a switch set in code shows as locked in the settings tab, with where it was set | Must |
 | C7b | Enforced where it matters | Every switch is checked on the site that would be read from or written to, on every request, not only hidden in the screens; a blocked part is shown greyed out with the reason before a migration is set up, and WP-CLI obeys the same switches | Must |
@@ -92,10 +92,10 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | M8 | Ignore rules per part | Each part (media, themes, plugins, must-use plugins, other files) has its own ignore list written like a `.gitignore` (`node_modules/`, `*.map`, `!dist/`, `**/.cache/`), plus a size limit (e.g. nothing over 500 MB) | Must |
 | M8a | Where ignore rules are kept | Ignore lists are saved in profiles, and as defaults per connection and per site, so they apply without setting them each time; a profile can add to or replace the defaults | Must |
 | M8b | Ignore files in the folder | A `.migrateignore` file in a theme, plugin or folder is followed, and its `.gitignore` can be followed too (a choice per part), so a theme's own build cache is never sent | Must |
-| M8c | Sensible starting rules | New sites start with `.git/`, `node_modules/`, `.DS_Store`, `*.log` and common cache and backup folders ignored; the starting rules can be changed | Must |
+| M8c | Sensible starting rules | New sites start with `.git/`, `node_modules/`, `.DS_Store`, `*.log`, common cache and backup folders, host drop-ins (`object-cache.php`, `advanced-cache.php`, `db.php`), known hosts' must-use plugins, `.user.ini`, `php.ini` and `wordfence-waf.php` ignored, each host-specific one listed on the plan with a way to include it; the starting rules can be changed | Must |
 | M8d | Seeing what is ignored | Before sending, the list shows what each rule left out (count and size), so a rule that ignores too much is obvious | Must |
 | M9 | How "changed" is worked out | Files are compared by size, then by hash where sizes match; the comparison is listed (new, different, missing on this side) and can be reviewed and edited before sending | Must |
-| M10 | Delete on the other side | Optionally remove files on the receiving site that the sending site doesn't have, listed before confirming | Must |
+| M10 | Delete on the other side | A theme, plugin or must-use plugin that is migrated is replaced as a whole folder: files the sending site no longer has are removed from it, while anything ignored on either site (such as `.git/` and `node_modules/`) is kept. Outside those folders, optionally remove files on the receiving site that the sending site doesn't have, listed before confirming | Must |
 
 ### Find and replace
 
@@ -136,8 +136,8 @@ For when both sites have changed since they were last in step: a client has edit
 
 | ID | Requirement | Acceptance criteria | Priority |
 |---|---|---|---|
-| S1 | Nothing half-written | Incoming tables are written under a temporary prefix and swapped in only when all of them have arrived and been checked; files are written to a temporary folder and moved into place at the end | Must |
-| S2 | Backup first | Before a pull or import overwrites anything, the tables and files it will replace are backed up, on by default | Must |
+| S1 | Nothing half-written, nothing lost | Incoming tables are written under a temporary prefix and swapped in only when all of them have arrived and been checked; files are written to a temporary folder and moved into place at the end. Anything written to the receiving site since the plan was made is found before the swap, with the site still open: an overwrite waits and shows it ("Commit anyway" or "Cancel"), a merge brings it in. The swap runs under WordPress's standard "briefly unavailable" page for the seconds it takes, and anything that slipped in during those seconds is reported. Rollback says how many rows were written since before it runs | Must |
+| S2 | Backup first | Before a push, pull, merge or import overwrites anything, the tables and files it will replace are backed up, on by default | Must |
 | S3 | Rollback | The last migration into a site can be rolled back from its screen and from WP-CLI | Must |
 | S4 | Kept on the receiving site | This plugin's settings and connections, the receiving site's address, and chosen options (e.g. active plugins, blog visibility) are kept | Must |
 | S5 | Logged-in user | The person running a pull stays logged in afterwards, or is told exactly what to log in with | Must |
@@ -153,7 +153,7 @@ For when both sites have changed since they were last in step: a client has edit
 | R3 | Background | A migration keeps running with the tab closed, with pause, resume and cancel | Must |
 | R4 | Compression | Data is compressed in transit where both servers support it | Must |
 | R5 | Performance target | A full pull of a site with a large database and a heavy media library, which takes WP Migrate about 45 minutes in Hayden's experience, takes under half that. Measured by us on a generated test site of that size on staging, with WP Migrate timed on the same site; results in `docs/benchmarks.md` | Must |
-| R6 | Easy on hosts | Requests are small, ordinary HTTPS requests; rate limits are respected (back off on 429 and 503, following `Retry-After`); no work runs outside a migration; temporary files are removed when a step ends; backups (S2) are kept until the next migration into the site succeeds or for 7 days, whichever is later, with their size shown and a setting to change how long | Must |
+| R6 | Easy on hosts | Requests are small, ordinary HTTPS requests; rate limits are respected (back off on 429 and 503, following `Retry-After`); no work runs outside a migration; temporary files are removed when a step ends; at most 2 backups (S2) are kept per site (a setting from 1 to 5), each for up to 7 days, whichever limit is reached first, with their size shown | Must |
 | R7 | Blocked by a host or firewall | When a host, CDN or security plugin blocks a request, the plugin says which (from the status, headers and response), what to change and where, and offers pulling instead of pushing or export and import where those would get through. It never tries to get round a host's or firewall's block | Must |
 | R7a | Cloudflare | Every request between sites goes to one fixed path, so one Cloudflare rule can let it through. A Cloudflare block or challenge (the `cf-mitigated: challenge` header, a Cloudflare error page, a `cf-ray` header on a 403) is named as Cloudflare, with which feature blocked it where that can be told, and step-by-step fixes: a custom rule that skips the WAF and Super Bot Fight Mode for that path from the other site's IP address, or, on the free plan, turning Bot Fight Mode off for the migration because rules can't skip it | Must |
 | R7b | Push carried as a pull | Where the receiving site can reach the sending site (e.g. staging to live, not Local to live), a push can run with the receiving site making the requests and the data coming back in responses, as a pull does, because firewalls inspect what is sent to a site far more than what it sends back; offered automatically when a push is blocked and a pull between the same sites works | Must |
@@ -176,7 +176,7 @@ For when both sites have changed since they were last in step: a client has edit
 | W1a | Running a profile | A profile runs again in one click from the profile list, still with the checks and the confirmation naming the site it will overwrite; it also runs from WP-CLI by name | Must |
 | W1b | Managing profiles | Profiles can be edited, duplicated, renamed and deleted; the list shows each one's connection, direction and when it last ran and how it ended | Must |
 | W1c | Profiles that still fit | If a chosen table, folder, theme or plugin no longer exists, the profile says so before running instead of failing part-way | Must |
-| W1d | Sharing profiles | Profiles export and import as a file (connection keys and passwords never included), so a team or another site can use the same set-up | Must |
+| W1d | Sharing profiles | Profiles export and import as a file (connection secrets and passwords never included), so a team or another site can use the same set-up | Must |
 | W2 | WP-CLI | Push, pull, export, import, find and replace, profiles and rollback all work from WP-CLI, with the same options | Must |
 | W3 | After a migration | Clear caches (popular cache plugins and the object cache), flush permalinks, and optionally run chosen actions | Must |
 | W5 | Developer hooks | Actions and filters before and after each step, and filters for the C7 switches, documented as public API | Must |
@@ -184,13 +184,13 @@ For when both sites have changed since they were last in step: a client has edit
 ## Non-functional requirements
 
 - **Priorities:** working fully first, then security, then usability. Where security and convenience pull apart, security wins and the screen explains why.
-- **Security:** every request between sites is signed with the connection key (HMAC), carries a timestamp and a one-time nonce, and is refused if old or replayed; HTTPS required except to local development addresses; only administrators can use the plugin; nothing is reachable without a valid signature; no data passes through any third-party server. A threat model is written before the transfer code.
+- **Security:** sites connect with a single-use pairing code; every request between sites is signed with the connection's secret (HMAC), carries a timestamp and a one-time nonce, and is refused if old or replayed; HTTPS required except to local development addresses; only administrators can use the plugin; nothing is reachable without a valid signature; no data passes through any third-party server. A threat model is written before the transfer code.
 - **Usability:** every screen says what will happen to which site before it happens; sensible defaults so a normal push or pull needs no settings changed; plain words, no jargon without explanation; errors say what to do next.
 - **Accessibility:** WCAG 2.2 AA; progress announced to screen readers without flooding them.
 - **Performance:** see R5; no work on front-end page loads.
 - **Reliability:** S1–S3; tests for every find and replace case, for resuming at every step, and for rollback.
 - **Privacy:** no data leaves the two sites. Telemetry as in the other plugins: the basic opt-in (active installs, versions), and a separate opt-in for feature counts (e.g. migrations run and how they ended); never site content or addresses.
-- **Compatibility:** PHP 8.1 or later; WordPress per the plugin standard; MySQL 5.7+ and MariaDB 10.4+; Apache, Nginx and LiteSpeed; SiteGround tested first.
+- **Compatibility:** PHP 8.1 or later with the `sodium` extension (standard in PHP; a host without it is told what to ask for); WordPress per the plugin standard; MySQL 5.7+ and MariaDB 10.4+; Apache, Nginx and LiteSpeed; SiteGround tested first.
 - **Maintainability:** the plugin standard, ADR 0013 naming and structure, shared files kept in step with the other plugins.
 
 ## Out of scope
@@ -210,7 +210,7 @@ For when both sites have changed since they were last in step: a client has edit
 | Risk / dependency | Impact | Mitigation |
 |---|---|---|
 | A migration damages a live site | Severe | S1–S3, confirmation naming the target, tests, staging-first rollout |
-| The connection is abused to read or overwrite a site | Severe | Signed requests, replay protection, per-site push/pull switches, threat model and security review before release |
+| The connection is abused to read or overwrite a site | Severe | Pairing codes, signed and encrypted requests, replay protection, per-connection accept and serve settings, threat model and security review before release |
 | Host firewalls block requests between sites | High | Detect and name the block, document the fix per host, small request sizes |
 | Find and replace corrupts data | High | Test suite of real-world data (page builders, ACF, WooCommerce) before release |
 | A merge loses or mixes up content | Severe | Never the default; conflicts always asked, never guessed; full preview; backup and rollback; test suite of real merge cases (posts added on both sides, ACF and page-builder references, WooCommerce orders) |
@@ -232,16 +232,15 @@ For when both sites have changed since they were last in step: a client has edit
 9. Merging changes from both sites is in version 1, as an option, never the default (X1–X8). This replaces the earlier "two-way sync is out of scope".
 10. Hosts' and firewalls' blocks are named and worked with, never got round (R6, R7, R7a). Cloudflare is the first one handled, as it is the block Hayden has hit.
 
-## Amendments proposed after the independent reviews (20 December 2026)
+## Decisions (20 December 2026, after three independent reviews of the architecture)
 
-- **RA1 (S1) Nothing written during a job is lost.** Before the receiving site's tables are swapped, anything written to it since the plan was made is found, with the site still open. An overwrite (push, pull, import) waits and shows what changed, with "Commit anyway" or "Cancel"; a merge brings those changes in. The swap itself runs under WordPress's standard "briefly unavailable" page for the few seconds it takes, on every site. Afterwards, anything that slipped in during those seconds is reported. Rollback says how many rows were written since the migration before it runs.
-- **RA2 (R6) Backups don't pile up.** At most 2 backups are kept per site (a setting from 1 to 5), each for up to 7 days, whichever limit is reached first, replacing "until the next migration succeeds or 7 days, whichever is later".
-- **RA3 (M3–M5, M10) Code is replaced whole.** When a theme, plugin or must-use plugin is migrated, its folder on the receiving site is replaced as a whole: files the sending site no longer has are removed from that folder, so no old code is left behind. Anything ignored on either site (such as `.git/` and `node_modules/`) is kept as it is. M10 still governs files outside those folders.
-- **RA4 (M8c) Host-specific files left out by default.** The starting ignore rules also leave out host drop-ins (`object-cache.php`, `advanced-cache.php`, `db.php`), known hosts' must-use plugins, `.user.ini`, `php.ini` and `wordfence-waf.php`, each listed on the plan with a way to include it.
-- **RA5 (C1, C5, C6, W1d, Security, risks) Connecting with a pairing code.** A site shows a pairing code that works once and expires after 30 minutes; entering it on the other site connects the two (replacing "the other site's address and connection key" in C1). Each site lists its connections and can remove or re-pair each one on its own (replacing "copied, regenerated" in C5); for each connection it chooses whether to accept pushes from it and whether to serve pulls to it, both off at first (replacing "turned off per site"). Elsewhere "connection key" becomes "connection secret" (C6, W1d, the security requirement and the risk table), and "per-site push/pull switches" becomes "per-connection accept and serve".
-- **RA6 (Compatibility) The `sodium` PHP extension is required.** It is standard in PHP and on SiteGround; a host without it is told what to ask for.
-
-- **RA7 (S2) Backups for every write.** "Before a pull or import overwrites anything" becomes "before a push, pull, merge or import overwrites anything".
+11. Nothing written to a site during a job is lost; the swap shows "briefly unavailable" for a few seconds (S1).
+12. Backups are capped at 2 per site by default, each up to 7 days (R6).
+13. Migrated themes, plugins and must-use plugins are replaced as whole folders, keeping ignored files (M10).
+14. Host-specific files are left out by default (M8c).
+15. Sites connect with single-use pairing codes; pushes and pulls are allowed per connection (C1, C5, C6).
+16. The `sodium` PHP extension is required.
+17. A backup is taken before every kind of overwrite: push, pull, merge or import (S2).
 
 ## Open questions
 

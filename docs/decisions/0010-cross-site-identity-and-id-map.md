@@ -1,7 +1,7 @@
 # 0010: Cross-site identity: registries and a persistent ID map
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context

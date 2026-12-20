@@ -1,7 +1,7 @@
 # 0005: Our own find-and-replace engine: one-pass literal pairs, a serialised walker, a JSON string tokeniser
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context

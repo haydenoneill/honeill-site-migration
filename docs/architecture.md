@@ -1,9 +1,9 @@
 # Honeill Site Migration: architecture
 
-- **Stage:** Architecture (draft for review) · **Last updated:** 2026-12-20 (revised after two independent reviews)
-- **Meets:** [requirements](requirements.md) and [threat model](threat-model.md), including the amendments proposed in each (RA1–RA7, A1–A20), which this architecture assumes. IDs (B, C, M, F, E, S, R, P, W, X, T) are referred to throughout.
+- **Stage:** Architecture (signed off by Hayden, 2026-12-20, after three independent reviews) · **Last updated:** 2026-12-20
+- **Meets:** [requirements](requirements.md) and [threat model](threat-model.md), both signed off on 2026-12-20 including the changes after three independent reviews. IDs (B, C, M, F, E, S, R, P, W, X, T) are referred to throughout.
 - **Standard:** workspace [WordPress plugin standard](https://github.com/haydenoneill/personal-workspace/blob/main/docs/wordpress-plugin-standard.md) and ADR 0013.
-- **Decisions:** [docs/decisions/](decisions/). Everything here is **provisional** until Hayden signs off. Anything marked **spike** is confirmed on real hosts in milestone 1 before code depends on it.
+- **Decisions:** [docs/decisions/](decisions/). Anything marked **spike** is confirmed on real hosts in milestone 1 before code depends on it.
 
 ## Overview
 
@@ -30,8 +30,8 @@ Every action is a **job** of **steps**, each done in **chunks** that fit one PHP
 - **Initiating site:** where the job was started; owns its profile and history entry.
 - **Conductor:** makes the transfer requests. Normally the initiating site; for a push carried as a pull (R7b), the receiving site. Local sites that live can't reach are always the conductor (C3).
 - **Serving site:** read from. **Receiving site:** written to; it alone decides what it accepts and does find and replace, checks, commit and rollback.
-- **Pairing (RA5, A1, A15):** a site shows a **pairing code** (single use, expires in 30 minutes) holding its own canonical address and at least 128 random bits. The administrator enters it on the other site, which makes the request (so the code is shown on the site that can be reached, C3). Both sites do an X25519 key exchange (`sodium_crypto_kx`) and authenticate the whole exchange with a key derived from the code; that authentication is the pairing request's signature (T3.1). The **connection secret** is derived from the key exchange, the code and the exchange's transcript, and is never sent: someone who saw the traffic (a CDN) and later finds the code still can't work it out. Pairing attempts are rate-limited (A5). Both screens show the other site's verified address and a short fingerprint before any permission can be turned on. The code is then dead. Each site lists its connections by name, secrets and basic-auth passwords encrypted at rest (C6); each can be revoked or re-paired on its own (C5).
-- **What a connection may do:** on each site, per connection, "accept pushes from this site" and "serve pulls to this site", both off until that site's administrator turns them on (T4.1), and optionally a list of addresses allowed to use it (T4.4, proxy-aware as A5). Site-wide switches (C7) then limit actions and parts for every connection.
+- **Pairing (C1, C5, T4.1, T1.1):** a site shows a **pairing code** (single use, expires in 30 minutes) holding its own canonical address and at least 128 random bits. The administrator enters it on the other site, which makes the request (so the code is shown on the site that can be reached, C3). Both sites do an X25519 key exchange (`sodium_crypto_kx`) and authenticate the whole exchange with a key derived from the code; that authentication is the pairing request's signature (T3.1). The **connection secret** is derived from the key exchange, the code and the exchange's transcript, and is never sent: someone who saw the traffic (a CDN) and later finds the code still can't work it out. Pairing attempts are rate-limited (T3.4). Both screens show the other site's verified address and a short fingerprint before any permission can be turned on. The code is then dead. Each site lists its connections by name, secrets and basic-auth passwords encrypted at rest (C6); each can be revoked or re-paired on its own (C5).
+- **What a connection may do:** on each site, per connection, "accept pushes from this site" and "serve pulls to this site", both off until that site's administrator turns them on (T4.1), and optionally a list of addresses allowed to use it (T4.4, proxy-aware as T3.4). Site-wide switches (C7) then limit actions and parts for every connection.
 - **A push carried as a pull (R7b) is a push** for every permission, switch, alert and confirmation: it needs the receiving site's "accept pushes" and the sending site's "serve pulls". The receiving site checks its own setting when told to conduct and on every chunk.
 - **One job per site (T12.1):** a site takes part in one job at a time, serving or receiving: the job row with a live lease is the site's lock, and the commit additionally holds a database lock (below).
 - **Canonical address (C1):** connecting does a GET discovery and shows any redirect's destination for the administrator to confirm; the address the site reports for itself (`home`, REST URL) is stored. Exchange POSTs never follow redirects (T10.1).
@@ -50,7 +50,7 @@ Every action is a **job** of **steps**, each done in **chunks** that fit one PHP
 - **Leases and fencing:** taking over a job increments its lease generation; cursor updates and each chunk's writes check it in the same transaction; every exchange request carries it and the receiving site refuses lower generations (T12.4).
 - **Drivers:**
   - **The open screen.**
-  - **Background (R3):** `fastcgi_finish_request()`/`litespeed_finish_request()` where available; otherwise a signed self-request through the exchange route (T3.5), 1-second connect timeout, certificate checks off for that request only (the one exception to T2.5, A4). Behind Cloudflare, the site's own address must be in the R7a rule too; the screen says so.
+  - **Background (R3):** `fastcgi_finish_request()`/`litespeed_finish_request()` where available; otherwise a signed self-request through the exchange route (T3.5), 1-second connect timeout, certificate checks off for that request only (the one exception to T2.5, T3.5). Behind Cloudflare, the site's own address must be in the R7a rule too; the screen says so.
   - **WP-Cron:** scheduled only while a job exists; plus a lapsed-job check on the plugin's screens and on every exchange request.
   - **WP-CLI:** a loop in one process.
 - **Cancel** before the commit leaves the receiving site untouched and removes temp data.
@@ -70,15 +70,15 @@ Every action is a **job** of **steps**, each done in **chunks** that fit one PHP
 | 5 | Database | both | Rows read as raw bytes, sent, replaced, written to temp tables; row counts checked per chunk | M1, F1–F3, S1 |
 | 6 | Files | both | Into staging with final permissions; whole-file check (ADR 0006) | M2–M9 |
 | 7 | Verify | receiving | Rows written equal rows sent; files equal their checks; tables that grew on the serving site reported | S1, P2 |
-| 8 | Drift | receiving | Changes on the receiving site since Plan, measured (see Drift and the commit) | RA1 |
+| 8 | Drift | receiving | Changes on the receiving site since Plan, measured (see Drift and the commit) | S1 |
 | 9 | Keep | receiving | S4 items copied into temp tables | S4 |
 | 10 | Commit | receiving | Time-budgeted requests from the journal, under maintenance, rename tables and code folders (ADR 0011) | S1, S2 |
 | 11 | After | receiving | All plugins loaded: object cache flushed again (a request that was running during the commit can write old values back), caches including host and CDN caches through their plugins (SiteGround, LiteSpeed, Cloudflare, Varnish), permalinks, page-builder CSS, OPcache, term counts, chosen actions, history, baselines, alerts, sign-in hand-over | W3, S5, P4, P5, X2, T4.5 |
-| 12 | Clean up | receiving | Temp data now; backups as R6 (RA2) | R6, T7.5 |
+| 12 | Clean up | receiving | Temp data now; backups as R6 (R6) | R6, T7.5 |
 
 Export, import, find and replace on its own, merge and rollback use the subset they need.
 
-### Drift and the commit (RA1, ADR 0011)
+### Drift and the commit (S1, ADR 0011)
 
 - **Before the commit (outside maintenance):**
   - **Overwrites:** each swapped table, except volatile data (cron, transients, `rewrite_rules`, sessions, Action Scheduler), is compared with the Plan snapshot: new keys and newer dates (`post_modified_gmt`, `comment_date_gmt`, `user_registered`, order dates). If anything changed, the job waits and shows it, with the site fully open. "Commit anyway" commits; whatever the final check then finds is recorded in the job's history, and it doesn't ask again.
@@ -107,7 +107,7 @@ Export, import, find and replace on its own, merge and rollback use the subset t
 - **Route:** `POST /wp-json/honeill-site-migration/v1/exchange` (and `?rest_route=`).
 - **Encoding:** `application/json` body with the ciphertext base64-encoded (accepted by common web-application firewall rules, unlike `application/octet-stream`); `multipart/form-data` fallback found at the handshake; responses `application/json`.
 - **Signed headers:** protocol version, connection ID, direction, receiving site's address, timestamp, **replay nonce** (128-bit, stored), job ID, lease generation, operation, part; HMAC-SHA-256 over these, the route and the body hash.
-- **Body:** deflate (not for compressed types), then XChaCha20-Poly1305 with a fresh random 192-bit **AEAD nonce**, under per-direction subkeys (HKDF `req`/`resp`), associated data = the signed headers. A response's associated data also holds its request's replay nonce and operation, so an old response can't be replayed (T2.3). Requires the `sodium` extension (RA6).
+- **Body:** deflate (not for compressed types), then XChaCha20-Poly1305 with a fresh random 192-bit **AEAD nonce**, under per-direction subkeys (HKDF `req`/`resp`), associated data = the signed headers. A response's associated data also holds its request's replay nonce and operation, so an old response can't be replayed (T2.3). Requires the `sodium` extension (Compatibility).
 - **Checks in order:** size, version, timestamp, signature, replay nonce, lease generation, connection permission and switches, decrypt.
 - **Size:** the handshake probes the largest body each way; `413` shrinks and retries; pushes start at 512 KB.
 - **Compatibility mode (B7):** the must-use plugin verifies the signature, then limits plugins. If `mu-plugins` isn't writable, transfers run without compatibility mode, but jobs that commit are refused (the must-use plugin does commit recovery).
@@ -151,9 +151,9 @@ Export, import, find and replace on its own, merge and rollback use the subset t
 - Its address (`home`, `siteurl`), this plugin's options, `admin_email` and `new_admin_email`, and the chosen options (blog visibility, active plugins, any listed).
 - **This plugin always stays active:** its own basename is added to the incoming `active_plugins` (or `active_sitewide_plugins` on multisite) whatever the sending site had, so the receiving site never loses the plugin during After or rollback.
 
-### Backups and rollback (S2, S3, RA2)
+### Backups and rollback (S2, S3, R6)
 
-- Replaced tables become the job's `hsmb…` backup with no copy; "all tables" or chosen tables also copied (B6). Database backups are protected by the database credentials (A11).
+- Replaced tables become the job's `hsmb…` backup with no copy; "all tables" or chosen tables also copied (B6). Database backups are protected by the database credentials (T7.4).
 - At most 2 backups per site (setting 1–5), each up to 7 days, whichever first.
 - Rollback: the commit procedure in reverse, under maintenance; it also deletes that job's baselines and ID-map rows on its site and marks the connection's baselines as needing a fresh start (ADR 0007).
 
@@ -163,7 +163,7 @@ Export, import, find and replace on its own, merge and rollback use the subset t
 - **Kept rows (B2):** the receiving site's rows of left-out types, and their children, are copied into the temp tables with their IDs unchanged (no find and replace). Their references are assumed to point at the same IDs in the incoming data; references that point at nothing in the incoming data are listed on the plan. Incoming rows whose IDs clash with kept rows are renumbered from the reserved ID block (ADR 0010) and listed. New kept rows are re-copied before the commit (Drift). Term counts recounted in After.
 - **"Only tables that changed" (M1):** each side compares a chunked digest of each table with its own digest from the last job with that connection; a table changed on either side is sent. The first job sends all chosen tables.
 
-### Staying logged in (S5, A14)
+### Staying logged in (S5, T14)
 
 - For **pulls** (the person's own site is the receiving site): the commit mints a one-time **sign-in token** (random, stored hashed in the plugin's table with the person's login and tied to a cookie set on the person's browser when they started the job, valid 15 minutes, single use).
 - After the commit, the screen exchanges it: if the same login exists in the incoming users table and is an administrator, `wp_set_auth_cookie()` logs them in; otherwise the screen lists the incoming administrator logins.
@@ -194,15 +194,15 @@ Export, import, find and replace on its own, merge and rollback use the subset t
 - **Manifests on both sides,** with **ignore rules applied on both sides**: a path ignored on either side is neither sent, replaced nor deleted. Walked with a sorted-name cursor per folder.
 - **File checks (lazy):** a file's check is SHA-256 over the SHA-256 of each fixed 1 MiB block, computed only where sizes match on both sides, cached by path, size and modified time. The sending site computes it as it reads; the receiving site as it writes; they must match. After the last range the sender re-checks size and modified time and restarts the file if either changed.
 - **Compare (M9):** keys folded to the receiving filesystem's behaviour (case and Unicode NFC where Check found it insensitive); a path that folds to an incoming path is never deleted; collisions listed.
-- **Ignore rules (M8):** gitignore syntax; sources in order: starting rules (M8c, including host drop-ins, known host must-use plugins, `.user.ini`, `php.ini`, `wordfence-waf.php`, RA4), connection and site defaults, profile (adding or replacing, M8a), `.migrateignore` and optional `.gitignore` in folders (M8b). Each excluded path records the rule that excluded it, so the plan shows each rule's count and size (M8d).
-- **Media refusals (A9):** names with a PHP-runnable extension anywhere, in any case, and server configuration files, never accepted in either direction; the receiving site's protective `.htaccess` files kept.
+- **Ignore rules (M8):** gitignore syntax; sources in order: starting rules (M8c, including host drop-ins, known host must-use plugins, `.user.ini`, `php.ini`, `wordfence-waf.php`, M8c), connection and site defaults, profile (adding or replacing, M8a), `.migrateignore` and optional `.gitignore` in folders (M8b). Each excluded path records the rule that excluded it, so the plan shows each rule's count and size (M8d).
+- **Media refusals (T6.3):** names with a PHP-runnable extension anywhere, in any case, and server configuration files, never accepted in either direction; the receiving site's protective `.htaccess` files kept.
 - **Transfer:** small files packed; large files in ranges (512 KB pushes, larger pulls, adapting); compressed types not deflated.
 - **Staging:** outside the web root when on the same device as the part (checked with `stat()`), otherwise under `wp-content` with T7.1's protections. Incoming `.htaccess` files are staged under a temporary name so they can't override the staging folder's own rules, and renamed when moved into place.
-- **Permissions:** a file or folder bound for the live site gets the mode of what it replaces, or `FS_CHMOD_FILE`/`FS_CHMOD_DIR`, when written (A10).
-- **Code folders swapped whole (RA3):** for each theme, plugin and must-use plugin in the job, the new folder is built in staging from the transferred files, the receiving folder's unchanged files, and the receiving folder's ignored paths (`.git/`, `node_modules/`, caches: carried over untouched). Files the sending site no longer has are left out, unless ignored. Swapped in the commit with two renames each.
+- **Permissions:** a file or folder bound for the live site gets the mode of what it replaces, or `FS_CHMOD_FILE`/`FS_CHMOD_DIR`, when written (T7.2).
+- **Code folders swapped whole (M10):** for each theme, plugin and must-use plugin in the job, the new folder is built in staging from the transferred files, the receiving folder's unchanged files, and the receiving folder's ignored paths (`.git/`, `node_modules/`, caches: carried over untouched). Files the sending site no longer has are left out, unless ignored. Swapped in the commit with two renames each.
 - **What can still be seen mid-swap:** a request already running when a folder is renamed may load files from the new folder; folders are swapped one after another within the maintenance window, so no new request sees a mix.
 - **Media and other files:** new paths moved before the commit; replacements and M10 deletions by the journal inside it.
-- **`wp-config.php`:** not served or accepted unless the site in question allows it (A6); backups of it only outside the web root, otherwise the job refuses to replace it.
+- **`wp-config.php`:** not served or accepted unless the site in question allows it (T4.3); backups of it only outside the web root, otherwise the job refuses to replace it.
 
 ## Merging
 
@@ -240,19 +240,19 @@ Built in milestone 10, on this design:
 - **`.hsm` (encrypted):** secretstream chunks; key from the password with Argon2id at the "interactive" limits (64 MiB), stored in the header; the derived key kept between requests only encrypted with the site's salts-derived key, deleted at the end.
 - **SQL:** `.sql` or `.sql.gz`.
 - **Writing across requests:** large files stored; others deflated in per-request segments ending in a full flush; local headers patched in place; resume truncates to the last committed offset.
-- **Import (E2, E3):** chunked uploads or a server folder; SQL through the allow-list parser (A8) with names rewritten to the temp prefix; then the same steps as a pull.
+- **Import (E2, E3):** chunked uploads or a server folder; SQL through the allow-list parser (T5.3) with names rewritten to the temp prefix; then the same steps as a pull.
 - **Installer (E4, E4a):** generated per export; random names for installer and archive; requires `sodium` and says what to ask the host for; password strength enforced at export (or a generated passphrase); writes `wp-config.php` with new salts; the same explicit `sql_mode` as the plugin's own connection; secrets between chunks in a `0600` file encrypted with a key held only in the browser's cookie; the derived archive key kept the same way; deletes itself, the archive and its files, and checks.
 
 ## Settings and switches
 
 - **Site-wide switches (C7):** per action and part; `HONEILL_SM_DISABLE` and a filter lock them (C7a); checked on every request from signed headers (C7b).
-- **Per connection:** accept pushes, serve pulls (A1), allowed addresses (T4.4), merging on or off.
+- **Per connection:** accept pushes, serve pulls (T4.1), allowed addresses (T4.4), merging on or off.
 - **`DISALLOW_FILE_MODS`:** when set, themes, plugins, must-use plugins and root files are locked off as if by `HONEILL_SM_DISABLE`.
-- **Site secret:** a random secret per site, stored as T1.3 describes, from which the subkey for self-requests is derived (A4).
+- **Site secret:** a random secret per site, stored as T1.3 describes, from which the subkey for self-requests is derived (T3.5).
 - **`wp-config.php`:** serving and accepting both off on every site.
 - **Secrets at rest:** encrypted with a key from the salts (T1.3); Check warns about missing or sample salts.
 - **Profiles (W1–W1d):** every choice; validated against a schema when imported.
-- **Alerts (T4.5, A7):** address captured at job start; sent when an incoming push or merge starts and ends.
+- **Alerts (T4.5, T4.5):** address captured at job start; sent when an incoming push or merge starts and ends.
 
 ## Progress
 
@@ -262,7 +262,7 @@ Built in milestone 10, on this design:
 
 ## Logs
 
-Redacted when written (T11.1, A12): no secrets, pairing codes, sign-in tokens, signatures, nonces, passwords, bodies or row data; quoted values stripped from MySQL errors.
+Redacted when written (T11.1, T11.1): no secrets, pairing codes, sign-in tokens, signatures, nonces, passwords, bodies or row data; quoted values stripped from MySQL errors.
 
 ## Other requirements
 
@@ -292,7 +292,7 @@ Redacted when written (T11.1, A12): no secrets, pairing codes, sign-in tokens, s
 | T11 logs | redaction when written |
 | T12 integrity | one job per site, fencing, per-database `GET_LOCK`, journal with time-budgeted commit and must-use recovery, maintenance with heartbeat, lock time-outs (rename and `AUTO_INCREMENT`), own data never read |
 | T13 supply chain | no runtime dependencies; workspace controls; WordPress.org two-factor |
-| T14 sign-in hand-over | pulls only: one-time token minted at the commit, hashed, browser-bound, 15 minutes (A14) |
+| T14 sign-in hand-over | pulls only: one-time token minted at the commit, hashed, browser-bound, 15 minutes (T14) |
 
 ## What is stored
 

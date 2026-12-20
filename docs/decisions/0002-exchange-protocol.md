@@ -1,7 +1,7 @@
 # 0002: One signed, encrypted exchange route; a secret per connection
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context
@@ -38,7 +38,7 @@ Option 3.
 - Unsigned or unauthorised requests are refused before decryption.
 - Per-connection secrets make revocation, attribution and R7b work.
 - JSON bodies pass default firewall rules; firewalls see base64, not SQL.
-- libsodium is part of PHP; the `sodium` extension is required (RA6), since `sodium_compat` is too slow for R5 and has no Argon2id.
+- libsodium is part of PHP; the `sodium` extension is required (Compatibility), since `sodium_compat` is too slow for R5 and has no Argon2id.
 
 ## Trade-offs
 
@@ -48,7 +48,7 @@ Option 3.
 
 ## Implications
 
-- **Security:** T1, T2, T3, T10, with amendments A1–A5 and A15 (T1.1, T1.2, T1.4, T1.5, T2.1, T2.3, T2.4, T2.6, T3).
+- **Security:** T1, T2, T3, T10, including the changes after the reviews (T1–T3).
 - **Performance:** compression cuts SQL and text several times; encryption costs little next to the network.
 - **Operations:** one firewall rule; the handshake names host limits.
 

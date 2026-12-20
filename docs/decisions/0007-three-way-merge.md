@@ -1,7 +1,7 @@
 # 0007: Three-way merge from per-side baselines
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context

@@ -1,7 +1,7 @@
 # 0009: A generated single-file installer built from the plugin's own code
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context

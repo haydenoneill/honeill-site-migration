@@ -1,12 +1,12 @@
 # 0011: The receiving site commits from a journal under maintenance, after drift checks
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context
 
-S1, S3, X8, RA1. Three reviews shaped this. The first found that a conductor-driven swap could be left half-done and that writes during a job were lost to the backup. The second found that a custom write freeze can't be enforced in WordPress, and that drift checks on every table would stop nearly every overwrite. The third found that one PHP request can't be relied on, that `.maintenance` only stops requests that start after it and blocks recovery for ten minutes after a crash, that WP-CLI ignores it, and that the commit lock name is shared across a whole MySQL server.
+S1, S3, X8, S1. Three reviews shaped this. The first found that a conductor-driven swap could be left half-done and that writes during a job were lost to the backup. The second found that a custom write freeze can't be enforced in WordPress, and that drift checks on every table would stop nearly every overwrite. The third found that one PHP request can't be relied on, that `.maintenance` only stops requests that start after it and blocks recovery for ten minutes after a crash, that WP-CLI ignores it, and that the commit lock name is shared across a whole MySQL server.
 
 ## Problem
 

@@ -1,7 +1,7 @@
 # 0001: Resumable jobs in tables, fenced leases, several drivers
 
 - **Date:** 2026-12-20
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-20)
 - **Deciders:** Hayden
 
 ## Context
@@ -44,7 +44,7 @@ Option 4.
 
 ## Implications
 
-- **Security:** self-requests are signed with a site-local subkey (amended T3.5), not a bearer token.
+- **Security:** self-requests are signed with a site-local subkey (T3.5), not a bearer token.
 - **Performance:** byte and time budgets keep requests inside limits without wasting time on tiny ones; joins instead of PHP loops over manifests.
 - **Operations:** tables removed on uninstall; abandoned work cleaned up.
 

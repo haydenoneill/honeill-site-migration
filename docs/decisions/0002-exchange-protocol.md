@@ -1,4 +1,4 @@
-# 0002: One signed, encrypted exchange route over WordPress's HTTP client
+# 0002: One signed, encrypted exchange route; a secret per connection
 
 - **Date:** 2026-12-20
 - **Status:** Proposed
@@ -6,46 +6,55 @@
 
 ## Context
 
-The threat model (T2, T3) requires signed requests and responses, replay protection, end-to-end encryption on top of HTTPS (Cloudflare ends TLS), cheap checks first, and one fixed path so one firewall rule can allow it (R7a).
+The threat model (T1–T3) requires signed requests and responses, replay protection, end-to-end encryption on top of HTTPS (Cloudflare ends TLS), cheap checks first, and one path for a firewall rule (R7a). The review (20 Dec) found: one key per site can't be revoked per peer or attributed reliably; R7b needs the receiving site to sign requests too; `application/octet-stream` bodies are blocked by common web-application firewalls; Nginx limits bodies to 1 MB by default; the AEAD construction was underspecified.
 
 ## Problem
 
-What does a request between the sites look like, and what carries it?
+What does a message between the sites look like, what credential signs it, and how does it get through hosts' defences?
 
 ## Options considered
 
-1. **Several REST routes, one per operation, HTTPS only.** Familiar. Many paths to protect and allow; the database visible to any proxy that ends TLS.
-2. **admin-ajax actions.** Works everywhere. Loads the whole admin, slower, and still several actions.
-3. **One REST route, with an envelope: HMAC-signed headers and an encrypted, compressed body naming the operation.**
-4. **A separate PHP file called directly, outside WordPress.** Fastest start-up. Has to rebuild WordPress's database access and security, and some hosts block direct PHP files in `wp-content`.
+1. **Several REST routes, HTTPS only.** Many paths to protect; data visible to any TLS-ending proxy.
+2. **admin-ajax actions.** Loads the whole admin; still several actions.
+3. **One REST route, signed headers, encrypted body, a secret per connection.**
+4. **A standalone PHP endpoint.** Rebuilds WordPress's database access and is blocked by some hosts.
 
 ## Decision
 
-Option 3. `POST /wp-json/honeill-site-migration/v1/exchange` (with the `?rest_route=` form for plain permalinks). Headers: connection ID, receiving site's address, timestamp, 128-bit nonce, HMAC-SHA-256 over those plus the route and the body's hash. Body: deflate, then XChaCha20-Poly1305 (libsodium) with the signed header string as associated data. Responses use the same envelope bound to the request's nonce. Keys: 256-bit, with signing and encryption subkeys derived with HKDF. Nonces are inserted into a table with a unique key, so a replay fails even when two requests race. The client is WordPress's own (`wp_remote_post`, and `Requests::request_multiple` for up to three file requests at once).
+Option 3.
+
+- **Credential:** pairing creates one secret per connection. Subkeys by HKDF: signing, `req` encryption, `resp` encryption, and a separate site-local subkey for self-requests. Each direction of a connection is approved separately on the site it lets in.
+- **Route:** `POST /wp-json/honeill-site-migration/v1/exchange` (and `?rest_route=`).
+- **Signed headers:** protocol version, connection ID, direction, receiving site's address, timestamp, nonce, job ID, lease generation, operation, part; HMAC-SHA-256 over them, the route and the body hash.
+- **Body:** deflate (skipped for compressed types), then XChaCha20-Poly1305 with a fresh random 192-bit nonce per message under the direction's subkey, associated data = the signed header string. Sent as base64 in an `application/json` body; `multipart/form-data` fallback found at the handshake.
+- **Checks in order:** size, version, timestamp, signature, nonce (unique-key insert), lease generation, switches, decrypt.
+- **Size:** the handshake probes the largest body each way; `413` shrinks and retries.
+- **Client:** WordPress's HTTP API, no redirects on exchange POSTs, up to three file requests at once.
 
 ## Reasons
 
-- One path to allow in a firewall and to protect in code.
-- Signing the headers lets an unsigned request be refused before the body is even read (T2.6).
-- Encrypting the body keeps the database private through any CDN and over plain HTTP to local sites, and as a side effect firewalls see no SQL-like text in a push.
-- libsodium is in PHP, and WordPress ships a fallback (`sodium_compat`), so nothing is added.
+- One path to allow and protect.
+- Unsigned or unauthorised requests are refused before decryption.
+- Per-connection secrets make revocation, attribution and R7b work.
+- JSON bodies pass default firewall rules; firewalls see base64, not SQL.
+- libsodium is in PHP, with WordPress's `sodium_compat` as fallback for AEAD.
 
 ## Trade-offs
 
-- Two layers (HMAC and AEAD) where AEAD alone would authenticate the body: kept because the header check is cheap and runs first.
-- Compressing before encrypting can, in theory, leak something through sizes when attacker-chosen text sits next to a secret in one message. Here the attacker can't choose the content of the other site's database rows and observe sizes at the same time; accepted, and noted for the security review.
-- `sodium_compat` is slow; the Check step warns if the `sodium` extension is missing.
+- Base64 adds a third to the encrypted body (ciphertext doesn't compress); compressing before encrypting more than makes up for it.
+- Compressing before encrypting can leak through sizes when an attacker can both place text in the data (a comment) and watch sizes (a proxy). The risk is low because the secrets that matter aren't in the same messages as attacker-chosen text; accepted and listed for the security review.
+- `sodium_compat` is slow; Check warns if the `sodium` extension is missing.
 
 ## Implications
 
-- **Security:** T2.1–T2.6, T3.1, T10.
-- **Performance:** compression cuts transfer sizes several times for SQL and text; encryption with XChaCha20 costs little next to the network.
-- **Operations:** a firewall needs one rule for one path.
+- **Security:** T1, T2, T3, T10, with the amendments to T1.2, T1.4, T2.6 and T3.
+- **Performance:** compression cuts SQL and text several times; encryption costs little next to the network.
+- **Operations:** one firewall rule; the handshake names host limits.
 
 ## Consequences
 
-`includes/exchange.php`, `includes/keys.php`, the nonces table, envelope tests for every T2 case.
+`includes/exchange.php`, `client.php`, `keys.php`; tests for every T2 case, reflection, fencing and the size probe.
 
 ## Revisit when
 
-A flaw is found in the construction, or PHP drops libsodium.
+A flaw is found in the construction, or hosts' firewalls start refusing JSON bodies of this size.

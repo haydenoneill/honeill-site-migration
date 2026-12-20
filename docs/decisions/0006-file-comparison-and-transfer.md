@@ -1,4 +1,4 @@
-# 0006: File manifests with a hash cache, ranged transfer to staging, journalled swap
+# 0006: Manifest tables, lazy hashing, staged files with final permissions, whole-folder swaps for code
 
 - **Date:** 2026-12-20
 - **Status:** Proposed
@@ -6,44 +6,53 @@
 
 ## Context
 
-M0 and M9 need "only what changed" by size then hash; M8 needs gitignore-style rules; R5 needs speed on heavy media libraries; S1 needs nothing half-written.
+M0, M8, M9, R5, S1. The review (20 Dec) found: owner-only staging permissions would be carried into the live site (403s); swapping code file by file leaves plugins half old, half new and keeps removed files; renames across devices silently become copies; case and Unicode differences on macOS can delete files; links and `.htaccess`/`.user.ini` in media are risks; hashing everything up front slows R5.
 
 ## Problem
 
-How are files compared, sent and put in place?
+How are files compared, sent and put in place safely and quickly?
 
 ## Options considered
 
-1. **Send everything every time.** Simplest. Far too slow for R5.
-2. **Compare by size and modified time only.** Fast. Modified times differ between hosts after copies, so unchanged files get sent; changed files of the same size can be missed.
-3. **Size, then SHA-256 where sizes match, with hashes cached by path, size and modified time.**
-4. **rsync.** Fast and proven. Needs shell access and SSH, which shared hosting rarely has.
+1. **Send everything.** Too slow.
+2. **Size and modified time only.** Unreliable across hosts.
+3. **Size, then hash only where sizes match; staged files with final permissions; whole-folder swaps for code; journalled moves for media.**
+4. **rsync.** Needs SSH.
 
 ## Decision
 
-Option 3. Each site lists path, size, modified time and hash, reusing cached hashes unless size or modified time changed. Small files go many to a request; large ones in adaptive ranges (from 2 MB), each range checked, so transfers resume. Files land in a staging folder on the same disk, then move into place by rename, with each move recorded in a journal so a stopped job can finish or undo it. Ignore rules use the plugin's own gitignore-syntax matcher.
+Option 3.
+
+- Manifests in a table, walked with a saved sorted-name cursor; hashes only where sizes match, cached by path, size and modified time.
+- Compare with keys folded to the receiving filesystem's behaviour (probed in Check); never delete a path that folds to an incoming one.
+- Ranges hashed and checked; compressed types not deflated.
+- Final permissions (the replaced file's, or `FS_CHMOD_FILE`/`FS_CHMOD_DIR`) set before moving into place.
+- Staging on the same device as each part (checked by `stat()`), outside the web root where possible; inside `wp-content` otherwise, with runnable files suffixed `.hsmbak` until moved.
+- Themes, plugins and must-use plugins: complete new folder built in staging, swapped with two renames, OPcache invalidated.
+- Media and other files: journalled moves.
+- Links followed only within the same part; media never accepts PHP-runnable or server-configuration files; starting ignore rules leave out host drop-ins and host must-use plugins.
 
 ## Reasons
 
-- After the first run, only new and changed files are hashed or sent.
-- Renames on the same disk are instant and make the swap short.
-- Works on any host with PHP; nothing to install.
+- Only changed files are hashed or sent.
+- No request sees a half-updated plugin; removed files really go.
+- Nothing becomes unreadable or runnable by accident.
 
 ## Trade-offs
 
-- The first run hashes everything once.
-- Moving many files is not one atomic operation like the database rename; the journal makes it recoverable instead.
+- Building a whole plugin folder copies its unchanged files locally (fast on the same disk).
+- Media moves are recoverable rather than atomic.
 
 ## Implications
 
-- **Security:** T6.1–T6.4, T7.
-- **Performance:** the main reason R5 is reachable: unchanged media is never sent.
-- **Operations:** the hash cache table grows with the number of files (about 150 bytes each).
+- **Security:** T6, T7 (amended T6.3, T7.4).
+- **Performance:** the main reason R5 is reachable.
+- **Operations:** the hash cache grows with the file count.
 
 ## Consequences
 
-`includes/files.php`, `includes/ignore.php`, `includes/file-swap.php`, the hashes table; tests for ranges, resume, ignore syntax and swap recovery.
+`includes/files.php`, `ignore.php`, `file-commit.php`; tests for permissions, folder swaps, case folding, links, refusals, ranges and recovery.
 
 ## Revisit when
 
-Shared hosts commonly offer rsync, or profiling shows hashing as the bottleneck.
+Shared hosts commonly offer rsync.

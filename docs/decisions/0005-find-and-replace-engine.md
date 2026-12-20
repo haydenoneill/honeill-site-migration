@@ -1,4 +1,4 @@
-# 0005: Our own find-and-replace engine with a serialised-data parser, on the receiving site
+# 0005: Our own find-and-replace engine: one-pass literal pairs, a serialised walker, a JSON string tokeniser
 
 - **Date:** 2026-12-20
 - **Status:** Proposed
@@ -6,44 +6,48 @@
 
 ## Context
 
-F1–F5 need serialised PHP, JSON, escaped, URL-encoded and base64 forms handled, and values that can't be changed safely left alone and listed. T5.4 forbids `unserialize()`, which also prevents PHP object injection. Nothing may be copied from other plugins.
+F1–F5, T5.4 (never `unserialize()`), nothing copied from other plugins. The review (20 Dec) found that decoding and re-encoding JSON changes unrelated data (`{}` → `[]`, large integers → floats), that sequential replacement can chain (`staging.staging.example.com`), that substring matching rewrites other hosts (`example.com.au`), that regex failures can erase values, and that a substring fast path skips base64.
 
 ## Problem
 
-How are values found and replaced, and on which site?
+How are values found and replaced exactly, and only where intended?
 
 ## Options considered
 
-1. **`unserialize()`, replace, `serialize()`.** Common. Creates objects from untrusted data (object injection); changes values it can't restore exactly; fails on broken data.
-2. **Regular expressions that fix string lengths after replacing.** Short. Fragile with nested and escaped data.
-3. **Our own parser that walks serialised text, replaces inside strings and rewrites their lengths, recursing into strings that hold serialised data, JSON or base64.**
-
-Where: on the serving site (spreads the work), or on the receiving site (one path for pulls, pushes, imports and find and replace on its own).
+1. **`unserialize()`/`json_decode()`, replace, encode again.** Object injection; changes data it didn't need to.
+2. **Regular expressions with length fixing.** Fragile.
+3. **Own walkers that edit only string contents in place, with one-pass literal replacement and a host boundary.**
 
 ## Decision
 
-Option 3, run on the receiving site as rows are written. Values are tried as serialised PHP, then JSON (decoded to arrays and re-encoded keeping its escaping), then base64 holding either, then plain text. Address and path pairs are generated in every form (F1); custom pairs can be regular expressions or case-sensitive (F2). Anything that doesn't parse cleanly is left untouched and listed.
+Option 3, on the receiving site as rows are written.
+
+- **Pairs:** from `home`, `siteurl`, `ABSPATH`, `WP_CONTENT_DIR`, `wp_upload_dir()`, in every form, longest first.
+- **Literal pairs** applied together with `strtr()` (longest match, never re-replaced), with a host boundary: an address only matches when the next character can't continue a host name.
+- **Custom pairs** after, in order; case-insensitive where chosen; regular expressions with `preg_last_error()` checked, leaving the value unchanged and listed on error.
+- **Fast path:** parse a value only if it contains a find string (case-insensitively where needed), has base64 shape, or a regular-expression pair is set.
+- **Serialised walker:** edits `s:` strings and their byte lengths, recursing into strings that hold serialised data, JSON or base64; handles `a:`, `O:`, `E:`, `r:`/`R:`, `d:`; leaves `C:` and anything unparseable unchanged and listed.
+- **JSON tokeniser:** `json_decode` only to detect; string tokens edited in place in their own escaping; everything else byte for byte.
+- **Limits:** values over 64 MB are skipped and listed.
 
 ## Reasons
 
-- No object is ever created (T5.4).
-- Values round-trip byte for byte when nothing matched.
-- One engine for every action, so they can't behave differently.
+- No object ever created; no byte changed outside a matched string.
+- Correct for staging subdomains of the live domain, the most common case.
 
 ## Trade-offs
 
-- The most intricate code in the plugin; it needs the largest test corpus.
-- The receiving site does all the replacing; the chunk budget accounts for it.
+The most intricate code in the plugin; it carries the largest test corpus.
 
 ## Implications
 
-- **Security:** T5.4.
-- **Performance:** values are checked with a quick search for any of the find strings first; most values never reach the parser.
+- **Security:** T5.4; regular expressions bounded.
+- **Performance:** most values never reach a parser.
 - **Operations:** none.
 
 ## Consequences
 
-`includes/replace.php`, `includes/serialised.php`; a corpus of real values (page builders, ACF, WooCommerce, widgets, Yoast, nested and broken data) with expected outputs.
+`includes/replace.php`, `serialised.php`, `json-strings.php`; corpora for page builders, ACF, WooCommerce, widgets, Yoast, nested, broken, chained and suffix cases, regex failures and base64.
 
 ## Revisit when
 

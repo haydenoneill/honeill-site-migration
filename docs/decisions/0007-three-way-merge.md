@@ -1,4 +1,4 @@
-# 0007: Three-way merge from recorded baselines, with registries for identity and references
+# 0007: Three-way merge from per-side baselines
 
 - **Date:** 2026-12-20
 - **Status:** Proposed
@@ -6,51 +6,51 @@
 
 ## Context
 
-X1–X8: when both sites have changed (a client on live, a developer on staging), bring them together without losing either side's work; conflicts always asked; clashing IDs renumbered with references updated; anything unsafe listed.
+X1–X8. The review (20 Dec) found that one canonical cross-site hash is fragile (it depends on every address form matching), and that without a persistent identity map repeated merges duplicate content (ADR 0010).
 
 ## Problem
 
-How does the plugin know who changed what, and how are clashes resolved without breaking content?
+How does a merge know who changed what?
 
 ## Options considered
 
-1. **Compare the two sites only (two-way).** No extra storage. Can't tell an edit from a deletion or which side changed; almost everything becomes a conflict.
-2. **Modified dates.** Cheap. Only posts and comments have them; options, meta, terms and files don't reliably.
-3. **Three-way: record a baseline (a hash per row and file) whenever the two sites finish a job together, then compare base, this side and that side.**
+1. **Two-way compare.** Can't tell edits from deletions.
+2. **Modified dates.** Missing for most data.
+3. **Three-way with one canonical cross-site hash per row.** Fragile.
+4. **Three-way with each site's own baseline, plus an ID map.**
 
 ## Decision
 
-Option 3. Both sites store the baseline for each connection. Each site hashes rows with its own address and path forms swapped for a placeholder, so the same content has the same hash on both sites. A row's baseline moves on only when both sites hold the same content for it at the end of a job. A merge classifies each row and file: unchanged; changed on one side (taken from it); changed on both (conflict, asked); new on both with the same key (clash); deleted on one side (deleted, or a conflict if the other side changed it). With no baseline, every difference is a conflict; for posts and comments "the newer one" can be chosen for all at once.
+Option 4.
 
-Two registries make it safe:
-
-- **Identity:** how to recognise "the same row" per table: a natural unique key where one exists (`option_name`, `user_login`, term slug plus taxonomy), otherwise the primary key.
-- **References:** every place an ID is used: ID columns, known meta keys, ACF fields by their field type, WooCommerce data, and content (block attributes, `wp-image-N`, gallery shortcodes, `?p=N`).
-
-Media files added on both sites at the same path are renamed, with their attachment data and addresses updated. Clashing posts, terms, comments, users and attachments are given IDs above both sites' highest, and the reference registry rewrites every use. Tables not in the registry use their primary key, and their clashes are always conflicts, never renumbered.
+- Each site stores, per connection, its own hash of each row (by identity, ADR 0010) and file as it stood at the end of the last job in which that item was in step. Hashes are computed inline as rows are read and written.
+- Changed on a side = differs from that side's own baseline.
+- Unchanged / changed on one side (taken) / changed on both (conflict, unless a cross-site comparison with address forms replaced shows the same change) / new on both (clash, renumbered through the ID map) / deleted on one side (deleted, or a conflict if changed on the other).
+- A row's baseline moves only when both sides hold the same content at the end of a job.
+- Volatile data (`cron`, `rewrite_rules`, transients, sessions, Action Scheduler) is never merged.
+- No baseline: everything that differs is a conflict, with "newer one" available for posts and comments.
+- Drifted rows are re-classified during the freeze (ADR 0011).
 
 ## Reasons
 
-- The only option that can tell "changed here" from "changed there" for every kind of data.
-- Registries keep the rules in one place that tests can cover table by table.
-- Unknown data is never guessed at.
+- Each side's own comparison doesn't depend on address forms.
+- Cross-site guesses can only produce a conflict, never a silent overwrite.
 
 ## Trade-offs
 
-- Baselines take space: about 40 bytes per row and file per connection.
-- The first merge between two sites has no baseline and asks about more.
-- Registries need updating as plugins change how they store data; unknown references are listed, not fixed.
+- Baselines take about 100 bytes per row and file per connection.
+- The first merge between two sites asks about more.
 
 ## Implications
 
-- **Security:** none beyond the normal job; conflicts are shown escaped (T5.5).
-- **Performance:** classification is a hash comparison per row; the plan step does it in chunks.
-- **Operations:** the baselines table; removed when a connection is deleted.
+- **Security:** conflicts shown escaped (T5.5).
+- **Performance:** no separate hashing pass.
+- **Operations:** baselines and the ID map removed with the connection.
 
 ## Consequences
 
-`includes/merge.php`, `includes/merge-registry.php`, the baselines table; merge fixtures covering posts added on both sides, ACF and page-builder references, menus and WooCommerce orders.
+`includes/merge.php`; fixtures for repeated merges in both directions, posts on both sides, ACF and page-builder references, menus, options and WooCommerce orders.
 
 ## Revisit when
 
-WordPress core gains stable global IDs for content.
+WordPress core gains stable global content IDs.

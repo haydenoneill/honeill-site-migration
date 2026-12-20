@@ -1,4 +1,4 @@
-# 0001: Resumable jobs driven by the screen, a background chain and WP-Cron
+# 0001: Resumable jobs in tables, fenced leases, several drivers
 
 - **Date:** 2026-12-20
 - **Status:** Proposed
@@ -6,44 +6,51 @@
 
 ## Context
 
-Shared hosting cuts requests off after 30 to 120 seconds, proxies like Cloudflare after 100. A migration of a large site takes many minutes. R1 needs chunked, adaptive, resumable steps; R3 needs migrations to carry on with the tab closed; P1 needs honest progress. WP Migrate only runs while its tab is open.
+Shared hosting cuts requests off after 30 to 120 seconds, proxies like Cloudflare after 100. A large migration takes many minutes. R1 needs chunked, adaptive, resumable steps; R3 needs migrations to carry on with the tab closed; P1 needs honest progress. The independent review (20 Dec) showed that a single job row can't hold large manifests, and that a plain lease lets a slow chunk act alongside its replacement.
 
 ## Problem
 
-How is a long migration split up, and what keeps it moving?
+How is a long migration split up, where is its state kept, and what keeps it moving safely?
 
 ## Options considered
 
-1. **The browser drives every chunk.** Simple, live progress. Stops when the tab closes; fails R3.
-2. **WP-Cron only.** Runs without a tab. Only fires on page views (a Local site with no visitors never moves), often disabled, one run a minute at best: far too slow.
-3. **A queue library such as Action Scheduler.** Proven. A dependency for one job type, still driven by WP-Cron and requests to itself, and its tables and admin screens come with it.
-4. **Our own job table with several drivers.** Any driver can run the next chunk; a lease stops two running at once.
+1. **The browser drives every chunk.** Simple. Stops when the tab closes; fails R3.
+2. **WP-Cron only.** Needs page views, is often disabled or cached away; far too slow.
+3. **A queue library such as Action Scheduler.** A dependency for one job type, still driven by WP-Cron and loopbacks.
+4. **Our own job tables, several drivers, and a fenced lease.**
 
 ## Decision
 
-Option 4. A job is a row with its steps and each step's cursor. A chunk works from the cursor until its time budget, saves the cursor and returns; every chunk is safe to repeat. Drivers: the open screen (fastest, live progress), a background chain (each chunk starts the next with a non-blocking signed request to its own site), WP-Cron every minute to restart a job whose lease has lapsed, and WP-CLI looping in one process. The time budget adapts from 5 towards 20 seconds, capped by both sites' limits and a 90-second end-to-end ceiling.
+Option 4.
+
+- **State in tables:** `jobs`, `job_steps` (cursors), `manifest`, `journal`, `id_map`. Nothing large is rewritten per chunk; comparisons are SQL joins.
+- **Chunks** work from a saved cursor within a budget of time (5 → 20 s, capped by both sites' limits and 90 s end to end) and size (a quarter of the lower `memory_limit`, below the measured request-body limit), save the cursor and return. Every chunk is repeatable: upserts into keyed temp tables, a per-table applied-chunk number for tables without a key, file writes by offset.
+- **Fencing:** taking over a job increments a lease generation; cursor updates are conditional on it, and every exchange request carries it. The receiving site refuses lower generations.
+- **Drivers:** the open screen; background (`fastcgi_finish_request()`/`litespeed_finish_request()` where available, otherwise a signed self-request through the exchange route); WP-Cron, scheduled only while a job exists, plus a lapsed-job check on the plugin's admin screens and every exchange request; WP-CLI.
+- **Abandoned jobs** are cleaned up on the receiving site after 24 hours of inactivity.
+- **Version skew:** protocol version in every envelope; this plugin's automatic updates are held while a job holds the site lock.
 
 ## Reasons
 
-- Meets R1 and R3 on every host, with a slower but working fallback where requests to itself are blocked.
-- One state machine for every action, all three interfaces (screen, background, WP-CLI) and both sites.
-- The same pattern as Media Duplicate Manager's runs, already tested at scale.
+- Works on every host, with slower but working fallbacks.
+- One state machine for screen, background and WP-CLI, on both sites.
+- Fencing makes "two drivers at once" harmless rather than merely unlikely.
 
 ## Trade-offs
 
-- Every step must be written to be repeatable from a cursor, which is more work than a loop.
-- A background chain is a request to itself that some hosts block; then WP-Cron's minute-by-minute restarts are slower.
+- Every step must be written to repeat from a cursor.
+- More tables than a single job row.
 
 ## Implications
 
-- **Security:** the background chain's requests carry a per-job token, compared with `hash_equals()`, valid only for that job's next chunk.
-- **Performance:** chunks sized from the last chunk's time keep requests well inside limits without wasting time on tiny ones.
-- **Operations:** no new dependency or table beyond the jobs table.
+- **Security:** self-requests are signed with a site-local subkey (amended T3.5), not a bearer token.
+- **Performance:** byte and time budgets keep requests inside limits without wasting time on tiny ones; joins instead of PHP loops over manifests.
+- **Operations:** tables removed on uninstall; abandoned work cleaned up.
 
 ## Consequences
 
-`includes/jobs.php`; the jobs table; resume tests that kill a chunk at every step and check the result is the same.
+`includes/jobs.php`, `includes/drivers.php`; resume tests that kill a chunk at every step; fencing tests with two drivers racing.
 
 ## Revisit when
 
-WordPress core ships a background-processing API, or hosts commonly block both requests to themselves and WP-Cron.
+WordPress core ships a background-processing API.

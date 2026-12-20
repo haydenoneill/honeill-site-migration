@@ -1,6 +1,6 @@
 # Honeill Site Migration: threat model
 
-- **Stage:** Threat model (signed off by Hayden, 2026-12-20) · **Last updated:** 2026-12-20
+- **Stage:** Threat model (signed off by Hayden, 2026-12-20; amendments A1–A13 below proposed after the independent review, awaiting sign-off) · **Last updated:** 2026-12-20
 - **Covers:** [requirements](requirements.md) as signed off on 2026-12-20. Written before any transfer code, as the requirements ask. The architecture must meet every control here; anything it can't meet comes back here first.
 
 ## Why this matters
@@ -193,6 +193,29 @@ Each control gets tests in the milestone that builds it. As a minimum:
 7. Keys stored encrypted with the `wp-config.php` salts; changing the salts means re-entering connections (T1.3).
 8. The installer allows plain HTTP after a warning and a tick (T9.6).
 9. Optional allowed-address list per site, off by default (T4.4).
+
+## Amendments proposed after the independent review (20 December 2026)
+
+The independent review of the architecture found places where these controls couldn't be met as written, or weren't strict enough. Each amendment replaces or adds to the control named; once signed off, the controls above are updated to match.
+
+- **A1 (T1.2) A secret per connection.** Pairing creates one secret per connection, not one key per site, so a secret can be revoked for one peer, and history and alerts name the peer the request was verified with. Each direction of a connection is approved separately by the administrator of the site it lets in, off by default.
+- **A2 (T1.4) Commits finish.** Regenerating a secret stops transfers at once but never a commit already in progress; the receiving site finishes or undoes it on its own.
+- **A3 (T2.4, T2.6) Exact construction.** A fresh random 192-bit nonce per message; separate encryption subkeys for requests and responses, so a request can't be reflected as a response. The operation and part travel in the signed headers, so switches are checked after the signature and nonce and before decryption.
+- **A4 (T3.1, new T3.5) Self-requests.** The background driver's requests to its own site go through the exchange route, signed with a site-local subkey, timestamped and with nonces, in headers. There is no bearer token anywhere.
+- **A5 (T3.4) Rate limiting behind proxies.** A visitor's address is taken from `CF-Connecting-IP` (or a configured proxy header) only when the request comes from that proxy's published ranges. Repeated failures get an immediate `429`, never a delay that ties up PHP.
+- **A6 (T4.3) `wp-config.php` both ways.** Accepting `wp-config.php` is also off on every site and can only be turned on by the receiving site. Copies are never kept under the web root.
+- **A7 (T4.5) Alerts reach the right person.** The alert address is captured when the job starts and alerts are sent when an incoming push or merge starts and when it ends; `admin_email` is kept by default (S4).
+- **A8 (T5.2, T5.3) Real-world SQL.** Foreign keys are accepted, with constraint names given a job suffix. The SQL import allow-list also accepts, for tables created in the same file: `ALTER TABLE … ADD [PRIMARY|UNIQUE|FULLTEXT] KEY`, `MODIFY … AUTO_INCREMENT`, and `REPLACE INTO`; and ignores `LOCK`/`UNLOCK TABLES`, `DISABLE`/`ENABLE KEYS`, `START TRANSACTION` and `COMMIT`. Table names are rewritten to the temporary prefix. Everything else stays refused.
+- **A9 (T6.1, T6.3) Links and media.** Links are followed only when they stay inside the same part, never to `wp-config.php`. Media never accepts, in either direction, any name with a PHP-runnable extension anywhere in it, in any case (`.php`, `.php3`–`.php8`, `.phtml`, `.pht`, `.phps`, `.phar`, `.shtml`), or server configuration files (`.htaccess`, `.user.ini`, `php.ini`, `web.config`). The receiving site's protective `.htaccess` files in uploads are kept.
+- **A10 (T7.2) Permissions.** Owner-only modes apply to the staging folder itself, backups, exports and logs. Files bound for the live site get the mode of the file they replace, or WordPress's defaults.
+- **A11 (T7.1, T7.4) Backups.** Database backups are tables protected by the same database credentials as the live tables, not encrypted. File backups and staging go outside the web root when that is on the same device; otherwise inside `wp-content` with T7.1's protections, and any file that could run as code gets a `.hsmbak` suffix until it is moved into place or restored. Exports are encrypted only as `.hsm` (required for the installer, optional otherwise); there are no encrypted ZIPs.
+- **A12 (T11.1) Redaction when written.** Logs are redacted when written, never afterwards; quoted values are stripped from MySQL error text, which can contain row data.
+- **A13 (new T12.4–T12.7) Integrity during a job.**
+  - **T12.4** Every request carries the job's lease generation; the receiving site refuses lower generations, so a stale chunk can't write, commit or roll back.
+  - **T12.5** The receiving site owns the commit and finishes or undoes it with its own drivers.
+  - **T12.6** Before a commit, drift since Plan is measured; an overwrite with drift stops and shows it; a merge re-classifies it. Production sites are briefly frozen for writes during the commit (proposed S1 amendment).
+  - **T12.7** The rename waits at most 5 seconds for locks and retries, so a busy table can't hang the site.
+  - **T12.8** This plugin's own options and tables are never read for any action, so keys and connections can't travel in a pull or export.
 
 ## Open questions
 

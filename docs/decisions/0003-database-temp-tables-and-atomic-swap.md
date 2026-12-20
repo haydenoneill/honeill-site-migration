@@ -1,4 +1,4 @@
-# 0003: Temp-prefix tables, one atomic RENAME swap, old tables kept as the backup
+# 0003: Temp tables, one atomic RENAME with a lock timeout, old tables as the backup
 
 - **Date:** 2026-12-20
 - **Status:** Proposed
@@ -6,44 +6,49 @@
 
 ## Context
 
-S1 says nothing is half-written; S2 says back up first; S3 says roll back in one click. WP Migrate writes into temp tables too, but its backup is a separate export, and a failure can leave a site broken. R5 needs speed: copying tables to back them up doubles the work.
+S1 nothing half-written, S2 backup first, S3 rollback, R5 speed. The review (20 Dec) found that a `RENAME` waits indefinitely for metadata locks (MySQL's `lock_wait_timeout` defaults to a year) and queues every query behind it; that foreign keys need care; and that writes made between Plan and the swap would be lost.
 
 ## Problem
 
-How are incoming tables written, swapped in and backed up?
+How are incoming tables written, swapped in safely on a busy site, and backed up?
 
 ## Options considered
 
-1. **Write straight into the live tables.** Fastest to build. A failure leaves a broken site; fails S1.
-2. **Temp tables, then drop live and rename temp, one table at a time; back up by copying first.** Safe per table, not across tables; the copy doubles disk writes and time.
-3. **Temp tables, then one multi-table `RENAME TABLE` that moves every live table to a backup prefix and every temp table to live in a single statement.**
+1. **Write straight into live tables.** A failure leaves a broken site.
+2. **Temp tables, swap table by table, copy to back up.** Not atomic across tables; the copy doubles the work.
+3. **Temp tables, then one multi-table `RENAME TABLE` moving every live table to a backup prefix and every temp table to live, with a short lock timeout, run by the receiving site.**
 
 ## Decision
 
-Option 3. Incoming tables are written as `{temp prefix}{table}` (a short prefix unique to the job), checked, given what the receiving site keeps (S4), then swapped with one `RENAME TABLE a TO backup_a, temp_a TO a, …`. The old tables are the backup. Rollback is the reverse rename. Backups are dropped as R6 says.
+Option 3.
+
+- Temp tables get a job-unique prefix; foreign-key constraint names a job suffix; tables referencing a swapped table join the job.
+- The receiving site records the intended renames, sets `lock_wait_timeout = 5` (MariaDB: `WAIT 5`), and runs one `RENAME`. On a lock time-out it retries up to 5 times with back-off, then reports "tables busy" with nothing changed.
+- `wp_cache_flush()` straight after, in the same request.
+- Drift since Plan is checked and the site briefly frozen first (ADR 0011).
+- Old tables are the backup; rollback is the reverse rename. Retention: at most 2 backups per site, each up to 7 days (proposed R6 amendment).
 
 ## Reasons
 
-- MySQL and MariaDB perform a multi-table `RENAME TABLE` as one atomic operation: every table moves or none does, and it takes milliseconds whatever the size.
-- The backup costs no time and no copy.
-- Rollback is as fast and as safe as the swap.
+- MySQL and MariaDB perform a multi-table `RENAME` as one operation: every table moves or none does.
+- The short lock timeout means a busy table delays the commit, never takes the site down.
+- The backup costs no time.
 
 ## Trade-offs
 
-- Disk needs room for the old and new tables at once until backups expire (checked in S6, shown in R6).
-- A host with a table-count or name-length limit could refuse; prefixes are kept short and the Check step tries a rename of an empty test table first.
-- MySQL 5.7 and MariaDB before 10.6 don't have crash-safe DDL: a server crash in the middle of the rename could leave it part-done. The job records the intended renames first, and on resume checks which names exist and finishes or reverses them.
-- Tables referenced by views or foreign keys need care; the Check step lists them and they are handled table by table with a warning.
+- Disk holds old and new tables until backups expire (shown on the plan).
+- MySQL 5.7 and MariaDB before 10.6 lack crash-safe DDL; the recorded intent lets the receiving site finish or reverse a part-done rename.
+- Triggers stay on the renamed backup tables and aren't recreated; Check warns.
 
 ## Implications
 
-- **Security:** temp tables are created from rebuilt definitions only (T5.2).
-- **Performance:** no backup copy; the swap is near instant.
-- **Operations:** old tables appear in database tools under the backup prefix until cleaned up; the plugin's screen shows them and their size.
+- **Security:** temp tables only from rebuilt definitions (T5.2).
+- **Performance:** no copy; the rename is near instant once locks are free.
+- **Operations:** backup tables visible in database tools; listed with sizes on the plugin's screen.
 
 ## Consequences
 
-`includes/db-write.php`, `includes/db-swap.php`, `includes/schema.php`; tests that kill the job before, during and after the swap.
+`includes/db-write.php`, `commit.php`, `schema.php`; tests with a long transaction holding a table, crashes before, during and after the rename, and foreign keys.
 
 ## Revisit when
 

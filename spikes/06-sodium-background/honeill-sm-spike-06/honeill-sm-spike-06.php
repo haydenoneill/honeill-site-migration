@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Honeill Site Migration spike 06 (throwaway)
  * Description: Checks sodium, carrying on after replying, signed requests to the site itself and WP-Cron, for issue #6. Remove after use.
- * Version: 0.0.1
+ * Version: 0.0.2
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
  */
@@ -22,11 +22,31 @@ function honeill_sm_spike6_sign($ts, $nonce, $body)
     return hash_hmac('sha256', $ts . "\n" . $nonce . "\n" . hash('sha256', $body), honeill_sm_spike6_key());
 }
 
+// One option per result, written by whichever request finds it, read straight from the database.
 function honeill_sm_spike6_record($key, $value)
 {
-    $data = get_option(HONEILL_SM_SPIKE6_OPTION, []);
-    $data[$key] = $value;
-    update_option(HONEILL_SM_SPIKE6_OPTION, $data, false);
+    update_option(HONEILL_SM_SPIKE6_OPTION . '__' . $key, $value, false);
+}
+
+function honeill_sm_spike6_results()
+{
+    global $wpdb;
+    $rows = $wpdb->get_results($wpdb->prepare("SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name", $wpdb->esc_like(HONEILL_SM_SPIKE6_OPTION . '__') . '%'));
+    $out = [];
+    foreach ($rows as $row) {
+        $out[substr($row->option_name, strlen(HONEILL_SM_SPIKE6_OPTION) + 2)] = maybe_unserialize($row->option_value);
+    }
+    if (isset($out['started'])) {
+        $out['viewed_s_after_start'] = time() - $out['started'];
+    }
+    return $out;
+}
+
+function honeill_sm_spike6_clear()
+{
+    global $wpdb;
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like(HONEILL_SM_SPIKE6_OPTION . '__') . '%'));
+    wp_cache_flush();
 }
 
 function honeill_sm_spike6_crypto_checks()
@@ -171,27 +191,28 @@ function honeill_sm_spike6_page()
     if (!current_user_can('manage_options')) {
         return;
     }
-    $results = get_option(HONEILL_SM_SPIKE6_OPTION, []);
     if (isset($_POST['honeill_sm_spike6_run']) && check_admin_referer('honeill_sm_spike6')) {
-        $results = ['started' => time()];
-        update_option(HONEILL_SM_SPIKE6_OPTION, $results, false);
-        $results['crypto'] = honeill_sm_spike6_crypto_checks();
-        $results['blocking'] = honeill_sm_spike6_self_request('blocking');
-        $results['nonblocking'] = honeill_sm_spike6_self_request('nonblocking');
-        $results['finish_call'] = honeill_sm_spike6_self_request('finish');
-        $results['disable_wp_cron'] = defined('DISABLE_WP_CRON') && DISABLE_WP_CRON;
-        $results['max_execution_time'] = (int) ini_get('max_execution_time');
+        honeill_sm_spike6_clear();
+        wp_unschedule_hook('honeill_sm_spike6_cron');
+        honeill_sm_spike6_record('started', time());
+        honeill_sm_spike6_record('crypto', honeill_sm_spike6_crypto_checks());
+        honeill_sm_spike6_record('blocking', honeill_sm_spike6_self_request('blocking'));
+        honeill_sm_spike6_record('nonblocking', honeill_sm_spike6_self_request('nonblocking'));
+        honeill_sm_spike6_record('finish_call', honeill_sm_spike6_self_request('finish'));
+        honeill_sm_spike6_record('environment', [
+            'disable_wp_cron' => defined('DISABLE_WP_CRON') && DISABLE_WP_CRON,
+            'max_execution_time' => (int) ini_get('max_execution_time'),
+            'server_software' => isset($_SERVER['SERVER_SOFTWARE']) ? sanitize_text_field(wp_unslash($_SERVER['SERVER_SOFTWARE'])) : null,
+            'local_site' => 'local' === wp_get_environment_type(),
+        ]);
         $scheduled = time() + 60;
-        wp_clear_scheduled_hook('honeill_sm_spike6_cron', [$scheduled]);
         wp_schedule_single_event($scheduled, 'honeill_sm_spike6_cron', [$scheduled]);
-        $saved = get_option(HONEILL_SM_SPIKE6_OPTION, []);
-        update_option(HONEILL_SM_SPIKE6_OPTION, array_merge($saved, $results), false);
-        $results = get_option(HONEILL_SM_SPIKE6_OPTION, []);
     }
+    $results = honeill_sm_spike6_results();
     ?>
     <div class="wrap">
         <h1>Site Migration spike 06</h1>
-        <p>Runs the checks for issue #6. After running, close this tab, wait at least 5 minutes without visiting the site, then come back and copy the results. The site's address is never included.</p>
+        <p>Runs the checks for issue #6. After running, close this tab, wait at least 5 minutes without visiting the site, then come back to this page (don't click Run again) and copy the results. The site's address is never included.</p>
         <form method="post">
             <?php wp_nonce_field('honeill_sm_spike6'); ?>
             <p><button type="submit" name="honeill_sm_spike6_run" value="1" class="button button-primary">Run checks</button></p>
@@ -203,6 +224,6 @@ function honeill_sm_spike6_page()
 }
 
 register_deactivation_hook(__FILE__, function () {
-    delete_option(HONEILL_SM_SPIKE6_OPTION);
+    honeill_sm_spike6_clear();
     wp_unschedule_hook('honeill_sm_spike6_cron');
 });

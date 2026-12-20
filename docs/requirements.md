@@ -1,6 +1,6 @@
 # Honeill Site Migration: requirements
 
-- **Stage:** Requirements (draft for review) · **Last updated:** 2026-12-15
+- **Stage:** Requirements (signed off by Hayden, 2026-12-20) · **Last updated:** 2026-12-20
 
 ## Problem
 
@@ -12,7 +12,9 @@ Developers copy WordPress sites between local, staging and live all the time: pu
 - **shows percentages that aren't true** (jumping, stalling, sitting at 99%);
 - keeps push, pull, media, themes and plugins behind a paid licence.
 
-Honeill Site Migration does the same jobs, all of it free, and is built around the four problems above: fast, honest about what it is doing, never leaves a site half-written, and always says what went wrong and what to do about it.
+Honeill Site Migration does the same jobs, all of it free, and is built around the four problems above: fast, honest about what it is doing, never leaves a site half-written, and always says what went wrong and what to do about it. It also does something WP Migrate can't: bring two sites' changes together when both have moved on (a client editing content on live while a developer works on staging), without losing either side's work.
+
+Priorities: it must work fully; after that, security comes first and usability second.
 
 ## Users
 
@@ -34,11 +36,12 @@ Honeill Site Migration does the same jobs, all of it free, and is built around t
 - Resumable, chunked jobs within shared-hosting limits.
 - Authenticated, signed server-to-server requests and the threat model for a plugin that can overwrite a site.
 - Atomic database swaps and rollback.
+- Three-way merging of database rows and files, and renumbering IDs that clash without breaking references.
 - Measuring and reporting progress honestly.
 
 ## Functional requirements
 
-Everything below is version 1. "Must" means 1.0.0 does not ship without it.
+Everything below is version 1, and every requirement is a Must: 1.0.0 does not ship without it.
 
 ### Starting point: everything WP Migrate (Lite and Pro) does
 
@@ -55,7 +58,7 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | B7 | Compatibility mode: other plugins don't load during migration requests, chosen ones can | Same, on by default, with the list of allowed plugins per site | Must |
 | B8 | Profiles, the last 10 migrations saved automatically | Same, plus W1–W1d | Must |
 | B9 | Full-site export as a ZIP (database, media, themes, plugins, other files), without needing a new address | Same, and the ZIP imports into Local by drag and drop as WP Migrate's does | Must |
-| B10 | WordPress core files in an export | Same, as a choice | Should |
+| B10 | WordPress core files in an export | Same, as a choice | Must |
 | B11 | Gzipped SQL export | Same | Must |
 | B12 | Multisite: whole network; a subsite to a single site; a single site into a network; a subsite from one network to another | Same (replaces W4) | Must |
 | B13 | WP-CLI: push, pull, export, import, find and replace, settings | Same, plus profiles and rollback (W2) | Must |
@@ -70,6 +73,9 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | C4 | Password-protected staging | Basic-auth credentials can be given for the other site | Must |
 | C5 | Key management | The connection key can be copied, regenerated (old one stops working at once) and push and pull can each be turned off per site | Must |
 | C6 | Saved connections | Connections are saved by name; keys and passwords stored encrypted at rest | Must |
+| C7 | Turning things off in settings | Each site's settings tab can turn off any action for that site, per direction and per part: e.g. refuse a database push into this site, refuse a pull of its media, no import, no find and replace on its own, no export. Given live refuses database pushes, when a local site tries to push its database to live, then the push is refused by live before anything is sent, and the local site shows which setting on which site refused it | Must |
+| C7a | Turning things off in code | The same switches can be set in code (constants in `wp-config.php` and a filter), so they hold whatever is chosen in the admin; a switch set in code shows as locked in the settings tab, with where it was set | Must |
+| C7b | Enforced where it matters | Every switch is checked on the site that would be read from or written to, on every request, not only hidden in the screens; a blocked part is shown greyed out with the reason before a migration is set up, and WP-CLI obeys the same switches | Must |
 
 ### What can be moved
 
@@ -82,14 +88,14 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | M4 | Plugins | Everything, only changed, active only, or chosen plugins; this plugin is never overwritten | Must |
 | M5 | Must-use plugins | Everything, only changed, or chosen ones | Must |
 | M6 | Other wp-content files and folders | Everything, only changed, or chosen files and folders (e.g. languages, fonts, custom folders); caches and backups left out by default | Must |
-| M7 | WordPress root files | Chosen files such as `.htaccess` and `robots.txt`; `wp-config.php` never sent unless chosen explicitly, with a warning | Should |
+| M7 | WordPress root files | Chosen files such as `.htaccess` and `robots.txt`; `wp-config.php` never sent unless chosen explicitly, with a warning | Must |
 | M8 | Ignore rules per part | Each part (media, themes, plugins, must-use plugins, other files) has its own ignore list written like a `.gitignore` (`node_modules/`, `*.map`, `!dist/`, `**/.cache/`), plus a size limit (e.g. nothing over 500 MB) | Must |
 | M8a | Where ignore rules are kept | Ignore lists are saved in profiles, and as defaults per connection and per site, so they apply without setting them each time; a profile can add to or replace the defaults | Must |
 | M8b | Ignore files in the folder | A `.migrateignore` file in a theme, plugin or folder is followed, and its `.gitignore` can be followed too (a choice per part), so a theme's own build cache is never sent | Must |
 | M8c | Sensible starting rules | New sites start with `.git/`, `node_modules/`, `.DS_Store`, `*.log` and common cache and backup folders ignored; the starting rules can be changed | Must |
 | M8d | Seeing what is ignored | Before sending, the list shows what each rule left out (count and size), so a rule that ignores too much is obvious | Must |
 | M9 | How "changed" is worked out | Files are compared by size, then by hash where sizes match; the comparison is listed (new, different, missing on this side) and can be reviewed and edited before sending | Must |
-| M10 | Delete on the other side | Optionally remove files on the receiving site that the sending site doesn't have, listed before confirming | Should |
+| M10 | Delete on the other side | Optionally remove files on the receiving site that the sending site doesn't have, listed before confirming | Must |
 
 ### Find and replace
 
@@ -100,6 +106,21 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | F3 | Safe with stored data | Serialised PHP (nested, objects), JSON and base64-encoded values are unpacked, replaced and repacked; a value that can't be safely changed is left as it is and listed | Must |
 | F4 | Run on its own | Find and replace on the current site with no migration, with a preview | Must |
 | F5 | Preview | A dry run lists tables, rows and a sample of each change before anything is written | Must |
+
+### Merging changes from both sites
+
+For when both sites have changed since they were last in step: a client has edited content on live while the developer has been working on staging. Merging is an option on a push or a pull, never the default; overwriting everything stays available and works as before.
+
+| ID | Requirement | Acceptance criteria | Priority |
+|---|---|---|---|
+| X1 | Merge as an option | A push or pull can be set to **merge** instead of overwrite, for the database and for each kind of file, and saved in profiles and WP-CLI like every other choice. The merged result is written only to the receiving site; the other site is left untouched, and making it match is a separate push or pull | Must |
+| X2 | Knowing who changed what | Each migration between two sites records the state both were left in, so the next merge can tell what changed on each side since then; with no earlier migration between them, anything that differs and can't be told apart (e.g. by modified dates) is listed as a conflict rather than guessed | Must |
+| X3 | Changes on one side | A row, post, setting or file changed on only one side since the last migration is taken from that side | Must |
+| X4 | Changes on both sides | Anything changed on both sides is a conflict, shown side by side (both versions and when each changed); the person chooses per item, or sets a rule (this site, the other site, or the newer one) for all of them; nothing is written while a conflict is unanswered | Must |
+| X5 | New content on both sides | Posts, pages, terms, comments, users and media added on both sides are all kept; IDs that clash are renumbered and every reference to them (post meta, term relationships, featured images, menus, IDs in blocks, shortcodes, ACF and page-builder data) is updated; a reference that can't be safely updated is listed | Must |
+| X6 | Deletions | Something deleted on one side and unchanged on the other is deleted; deleted on one side and changed on the other is a conflict | Must |
+| X7 | Preview | Before anything is written, the merge lists what comes from each side, what is renumbered, what is deleted and every conflict, with counts | Must |
+| X8 | Same safety | A merge has the same checks, backup, temporary-prefix writing and rollback as any other migration (S1–S7) | Must |
 
 ### Export and import
 
@@ -129,9 +150,13 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 |---|---|---|---|
 | R1 | Chunked and resumable | Every step works in chunks sized to the hosts' limits, adapts the chunk size to how long the last one took, and resumes where it stopped after a timeout, a closed tab or a dropped connection | Must |
 | R2 | Retries | A failed request is retried with back-off before the migration is stopped | Must |
-| R3 | Background | A migration keeps running with the tab closed, with pause, resume and cancel | Should |
+| R3 | Background | A migration keeps running with the tab closed, with pause, resume and cancel | Must |
 | R4 | Compression | Data is compressed in transit where both servers support it | Must |
 | R5 | Performance target | A full pull of a site with a large database and a heavy media library, which takes WP Migrate about 45 minutes in Hayden's experience, takes under half that. Measured by us on a generated test site of that size on staging, with WP Migrate timed on the same site; results in `docs/benchmarks.md` | Must |
+| R6 | Easy on hosts | Requests are small, ordinary HTTPS requests; rate limits are respected (back off on 429 and 503, following `Retry-After`); no work runs outside a migration; temporary files are removed when a step ends; backups (S2) are kept until the next migration into the site succeeds or for 7 days, whichever is later, with their size shown and a setting to change how long | Must |
+| R7 | Blocked by a host or firewall | When a host, CDN or security plugin blocks a request, the plugin says which (from the status, headers and response), what to change and where, and offers pulling instead of pushing or export and import where those would get through. It never tries to get round a host's or firewall's block | Must |
+| R7a | Cloudflare | Every request between sites goes to one fixed path, so one Cloudflare rule can let it through. A Cloudflare block or challenge (the `cf-mitigated: challenge` header, a Cloudflare error page, a `cf-ray` header on a 403) is named as Cloudflare, with which feature blocked it where that can be told, and step-by-step fixes: a custom rule that skips the WAF and Super Bot Fight Mode for that path from the other site's IP address, or, on the free plan, turning Bot Fight Mode off for the migration because rules can't skip it | Must |
+| R7b | Push carried as a pull | Where the receiving site can reach the sending site (e.g. staging to live, not Local to live), a push can run with the receiving site making the requests and the data coming back in responses, as a pull does, because firewalls inspect what is sent to a site far more than what it sends back; offered automatically when a push is blocked and a pull between the same sites works | Must |
 
 ### Honest progress and errors
 
@@ -141,7 +166,7 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | P2 | Every failure explained | A failure says which step, which site, what happened (the HTTP status, PHP error or MySQL message) and what to do; there is no "something went wrong" | Must |
 | P3 | Logs | Every migration has a log (shared logger, verbosity as in the plugin standard) that can be downloaded, with keys and passwords removed | Must |
 | P4 | History | A list of past migrations with what was moved, how long it took and how it ended | Must |
-| P5 | Notifications | An email when a background migration ends | Could |
+| P5 | Notifications | An email when a background migration ends | Must |
 
 ### Workflow
 
@@ -151,14 +176,16 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | W1a | Running a profile | A profile runs again in one click from the profile list, still with the checks and the confirmation naming the site it will overwrite; it also runs from WP-CLI by name | Must |
 | W1b | Managing profiles | Profiles can be edited, duplicated, renamed and deleted; the list shows each one's connection, direction and when it last ran and how it ended | Must |
 | W1c | Profiles that still fit | If a chosen table, folder, theme or plugin no longer exists, the profile says so before running instead of failing part-way | Must |
-| W1d | Sharing profiles | Profiles export and import as a file (connection keys and passwords never included), so a team or another site can use the same set-up | Should |
+| W1d | Sharing profiles | Profiles export and import as a file (connection keys and passwords never included), so a team or another site can use the same set-up | Must |
 | W2 | WP-CLI | Push, pull, export, import, find and replace, profiles and rollback all work from WP-CLI, with the same options | Must |
 | W3 | After a migration | Clear caches (popular cache plugins and the object cache), flush permalinks, and optionally run chosen actions | Must |
-| W5 | Developer hooks | Actions and filters before and after each step, documented as public API | Must |
+| W5 | Developer hooks | Actions and filters before and after each step, and filters for the C7 switches, documented as public API | Must |
 
 ## Non-functional requirements
 
+- **Priorities:** working fully first, then security, then usability. Where security and convenience pull apart, security wins and the screen explains why.
 - **Security:** every request between sites is signed with the connection key (HMAC), carries a timestamp and a one-time nonce, and is refused if old or replayed; HTTPS required except to local development addresses; only administrators can use the plugin; nothing is reachable without a valid signature; no data passes through any third-party server. A threat model is written before the transfer code.
+- **Usability:** every screen says what will happen to which site before it happens; sensible defaults so a normal push or pull needs no settings changed; plain words, no jargon without explanation; errors say what to do next.
 - **Accessibility:** WCAG 2.2 AA; progress announced to screen readers without flooding them.
 - **Performance:** see R5; no work on front-end page loads.
 - **Reliability:** S1–S3; tests for every find and replace case, for resuming at every step, and for rollback.
@@ -169,7 +196,6 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 ## Out of scope
 
 - Scheduled backups to cloud storage (this is a migration tool, not a backup service).
-- Merging content changes from two sites (two-way sync).
 - Paid tiers or licences.
 - Anything not listed here for now. Version 1 is complete as we understand complete today; features found or asked for later are added in later releases.
 
@@ -187,7 +213,8 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 | The connection is abused to read or overwrite a site | Severe | Signed requests, replay protection, per-site push/pull switches, threat model and security review before release |
 | Host firewalls block requests between sites | High | Detect and name the block, document the fix per host, small request sizes |
 | Find and replace corrupts data | High | Test suite of real-world data (page builders, ACF, WooCommerce) before release |
-| Scope is very large | High | Milestones in order: database, find and replace, safety, files, export/import, CLI, multisite |
+| A merge loses or mixes up content | Severe | Never the default; conflicts always asked, never guessed; full preview; backup and rollback; test suite of real merge cases (posts added on both sides, ACF and page-builder references, WooCommerce orders) |
+| Scope is very large | High | Milestones in order: database, find and replace, safety, files, merging, export/import, CLI, multisite |
 
 ## Decisions (15 December 2026)
 
@@ -196,6 +223,14 @@ Version 1 does all of this, free, before any of the improvements below. Where WP
 3. No benchmarking by Hayden: the R5 baseline is his experience (about 45 minutes for a large database and heavy media library), checked by us against WP Migrate on a generated test site.
 4. Telemetry as in the other plugins: basic opt-in, plus a separate opt-in for feature counts.
 5. Version 1 is complete as complete means today; more can be added in later releases as it is found.
+
+## Decisions (20 December 2026)
+
+6. Every requirement is a Must: the former Should and Could items (B10, M7, M10, R3, P5, W1d) are in 1.0.0.
+7. Priorities after working fully: security first, usability second.
+8. Any action or part can be turned off per site, in the settings tab and in code (C7–C7b).
+9. Merging changes from both sites is in version 1, as an option, never the default (X1–X8). This replaces the earlier "two-way sync is out of scope".
+10. Hosts' and firewalls' blocks are named and worked with, never got round (R6, R7, R7a). Cloudflare is the first one handled, as it is the block Hayden has hit.
 
 ## Open questions
 

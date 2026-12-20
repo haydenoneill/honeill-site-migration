@@ -1,6 +1,6 @@
 # Honeill Site Migration: threat model
 
-- **Stage:** Threat model (draft for review) · **Last updated:** 2026-12-20
+- **Stage:** Threat model (signed off by Hayden, 2026-12-20) · **Last updated:** 2026-12-20
 - **Covers:** [requirements](requirements.md) as signed off on 2026-12-20. Written before any transfer code, as the requirements ask. The architecture must meet every control here; anything it can't meet comes back here first.
 
 ## Why this matters
@@ -182,7 +182,7 @@ Each control gets tests in the milestone that builds it. As a minimum:
 - **Files on disk:** the storage folder is checked for web access, and file permissions are right.
 - **Before 1.0.0:** a full review of the code against this document, with every control checked off and the result recorded in `docs/security-review.md`.
 
-## Decisions for Hayden's sign-off
+## Decisions (20 December 2026, all approved by Hayden)
 
 1. Every body is encrypted end to end with the connection key, on top of HTTPS (T2.4).
 2. Accepting pushes and serving pulls are off on every site until turned on there (T4.1).
@@ -196,4 +196,4 @@ Each control gets tests in the milestone that builds it. As a minimum:
 
 ## Open questions
 
-None beyond the decisions above.
+None.

@@ -61,7 +61,7 @@ Every action (push, pull, merge, export, import, find and replace, rollback) is 
 | 7 | Verify | Row counts per table and checksums per file compared with the plan | S1 |
 | 8 | Keep | Copy what the receiving site keeps (S4) into the temp tables | S4 |
 | 9 | Swap | One atomic `RENAME TABLE` for the database, then the journalled file moves | S1, S2 |
-| 10 | After | Caches, permalinks, chosen actions, log the person back in, history, baseline for future merges, email | W3, S5, P4, P5, X2, T4.5 |
+| 10 | After | Caches, permalinks, page builders' generated CSS rebuilt (old addresses are baked into those files, not the database), chosen actions, log the person back in, history, baseline for future merges, email | W3, S5, P4, P5, X2, T4.5 |
 | 11 | Clean up | Temp files go now; backups go when R6 says | R6, T7.5 |
 
 Export, import, find and replace on its own, merge and rollback use the subset of these steps they need.
@@ -107,7 +107,7 @@ Export, import, find and replace on its own, merge and rollback use the subset o
 
 ([ADR 0005](decisions/0005-find-and-replace-engine.md))
 
-- **Pairs:** the address and path pairs (F1) are generated from both sites' `home`, `siteurl` and `ABSPATH`, in every form: with and without `www`, `http`/`https`, protocol-relative, JSON-escaped (`\/`), URL-encoded. Custom pairs (F2) follow, each optionally a regular expression or case-sensitive.
+- **Pairs:** the address and path pairs (F1) are generated from both sites' `home`, `siteurl` and `ABSPATH`, in every form: with and without `www`, `http`/`https`, protocol-relative, JSON-escaped (`\/`), URL-encoded. Where a site's uploads folder has its own address (a custom `UPLOADS` setting or a media subdomain), that address gets its own pair. Custom pairs (F2) follow, each optionally a regular expression or case-sensitive.
 - **Engine:** each value is checked in order: serialised PHP, JSON, base64 holding serialised data or JSON, then plain text. Serialised values are edited by the plugin's own parser, which walks the serialised text, replaces inside strings (recursively, for serialised strings inside serialised strings) and rewrites each string's length, without ever creating a PHP object (T5.4). JSON is decoded to arrays, replaced and encoded again with the original escaping style. A value that can't be parsed safely is left as it is and listed (F3).
 - **Skips:** GUIDs unless chosen (B4), chosen columns (B5), and the plugin's own data.
 - **Preview (F5):** the same engine in counting mode over a sample of rows, listing tables, rows and examples, without writing.

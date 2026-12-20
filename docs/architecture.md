@@ -1,268 +1,284 @@
 # Honeill Site Migration: architecture
 
-- **Stage:** Architecture (draft for review) · **Last updated:** 2026-12-20 (revised after the independent review)
-- **Meets:** [requirements](requirements.md) and [threat model](threat-model.md). Requirement IDs (B, C, M, F, E, S, R, P, W, X) and control IDs (T) are referred to throughout. Where the review showed a signed-off control or requirement can't be met as written, the change is proposed in that document's "Amendments" section for Hayden to sign off; this architecture assumes them.
+- **Stage:** Architecture (draft for review) · **Last updated:** 2026-12-20 (revised after two independent reviews)
+- **Meets:** [requirements](requirements.md) and [threat model](threat-model.md), including the amendments proposed in each (RA1–RA6, A1–A16), which this architecture assumes. IDs (B, C, M, F, E, S, R, P, W, X, T) are referred to throughout.
 - **Standard:** workspace [WordPress plugin standard](https://github.com/haydenoneill/personal-workspace/blob/main/docs/wordpress-plugin-standard.md) and ADR 0013.
-- **Decisions:** [docs/decisions/](decisions/). Everything here is **provisional** until Hayden signs off.
+- **Decisions:** [docs/decisions/](decisions/). Everything here is **provisional** until Hayden signs off. Anything marked **spike** is confirmed on real hosts in milestone 1 before code depends on it.
 
 ## Overview
 
 ```
- Site A                                                        Site B
- ──────                                                        ──────
- Screen / WP-CLI ── job ──▶ Conductor ══ signed + encrypted ══▶ Exchange endpoint (one REST route)
-                           (transfers,   requests              │ size, time, signature, nonce,
-                            in chunks,   ◀══ signed responses ═╡ protocol version, lease, switches
-                            resumable)                         ▼
-                                                     Receiving site's own work:
-                                                     temp tables, staging folder, find and replace,
-                                                     checks, FREEZE + final changes, COMMIT
-                                                     (owned and finished by the receiving site,
-                                                      whatever happens to the conductor)
-   Database: rows (raw bytes) ─▶ find and replace ─▶ temp tables ─▶ checked per chunk ─▶ one RENAME
-   Files: manifest tables ─▶ compare ─▶ ignore rules ─▶ staging (same disk, final permissions)
-          ─▶ whole-folder swaps for code, journalled moves for media
+ Site A                                                     Site B
+ Screen / WP-CLI ── job ──▶ Conductor ══ signed, encrypted ══▶ Exchange endpoint (one REST route)
+                           (transfers in   requests            │ size, version, time, signature,
+                            chunks,        ◀══ signed ═════════╡ nonce, lease, switches, decrypt
+                            resumable)        responses        ▼
+                                                    Receiving site: temp tables, staging,
+                                                    find and replace, checks, drift, then
+                                                    COMMIT in one request under maintenance
+                                                    (renames tables and code folders, seconds)
+   Database: raw bytes ─▶ find and replace ─▶ temp tables (own prefix) ─▶ one RENAME
+   Files: manifests (both sides, ignore rules both sides) ─▶ staging (final permissions)
+          ─▶ code folders swapped whole, media moved by journal
    Old tables and files are the backup; rollback swaps them back.
 ```
 
-Every action is a **job** of **steps**, each done in **chunks** that fit one PHP request. Transfers are driven by the conductor; everything that changes the receiving site's live data (freeze, final changes, commit, rollback) is owned and finished by the receiving site itself.
+Every action is a **job** of **steps**, each done in **chunks** that fit one PHP request. The conductor drives transfers; everything that changes the receiving site's live data is done by the receiving site itself.
 
-## Roles and connections
+## Roles, connections and pairing
 
-- **Initiating site:** where the person started the job. Owns its profile and history entry.
-- **Conductor:** makes the HTTP requests for the transfer. Normally the initiating site; for a push carried as a pull (R7b), the receiving site. Local sites that live can't reach are always the conductor (C3).
-- **Serving site:** read from. **Receiving site:** written to; it alone decides what it accepts (C7b, T4), and it alone does find and replace, the checks, the freeze, the commit and rollback.
-- **Connections (ADR 0002, amended T1.2):** pairing creates a **secret per connection**, not one per site. Each site stores, for each peer, the peer's ID, address and the shared connection secret. Regenerating a connection's secret affects only that connection. History and emails name the peer by the connection the request was verified with, not by what it claims.
-- **Directions:** a connection is set up from one side and is one-directional until the other site's administrator approves the reverse direction on their own screen (needed for R7b and for "tests both directions" in C1). Approval is a separate switch per direction, off by default (T4.1).
-- **Canonical address (C1):** connecting does a GET discovery and stores the address the other site reports for itself (`home` and its REST URL), so `example.com` for a `www` site works. Exchange POSTs never follow redirects (T10.1).
+- **Initiating site:** where the job was started; owns its profile and history entry.
+- **Conductor:** makes the transfer requests. Normally the initiating site; for a push carried as a pull (R7b), the receiving site. Local sites that live can't reach are always the conductor (C3).
+- **Serving site:** read from. **Receiving site:** written to; it alone decides what it accepts and does find and replace, checks, commit and rollback.
+- **Pairing (RA5, A1, A15):** a site shows a **pairing code** (single use, expires in 30 minutes). Entering it on the other site creates one **connection secret** shared by the two sites and no others; the code is then dead. Each site lists its connections by name, secrets and basic-auth passwords encrypted at rest (C6); each can be revoked or re-paired on its own (C5).
+- **What a connection may do:** on each site, per connection, "accept pushes from this site" and "serve pulls to this site" (and so whether it may conduct R7b), both off until that site's administrator turns them on (T4.1). Site-wide switches (C7) then limit actions and parts for every connection.
+- **Canonical address (C1):** connecting does a GET discovery and shows any redirect's destination for the administrator to confirm; the address the site reports for itself (`home`, REST URL) is stored. Exchange POSTs never follow redirects (T10.1).
 
 ## Jobs, steps and chunks
 
-([ADR 0001](decisions/0001-resumable-jobs-and-drivers.md), [ADR 0011](decisions/0011-receiving-site-commit-and-fencing.md))
+([ADR 0001](decisions/0001-resumable-jobs-and-drivers.md), [ADR 0011](decisions/0011-receiving-site-commit.md))
 
-- **State lives in tables, not one row:** `jobs` (one row: status, step, counters, lease), `job_steps` (cursor per step), `manifest` (files on each side, with compare result and the rule that excluded them), `journal` (commit moves), `id_map` (ADR 0010). Comparisons are SQL joins; nothing large is rewritten per chunk.
-- **Chunk:** works from its saved cursor until its budget, saves the cursor and returns. Every chunk is safe to repeat:
-  - rows are written with `INSERT … ON DUPLICATE KEY UPDATE` into temp tables;
-  - tables with no unique key record a per-table "last applied chunk number" in the same transaction as the insert (temp tables are InnoDB), so a repeated chunk is skipped, not inserted twice;
-  - file ranges are written by offset.
-- **Budget:** time and size. Time starts at 5 seconds and moves towards 20, capped at a third of the lower `max_execution_time` and a 90-second end-to-end ceiling. Size is capped at a quarter of the lower `memory_limit` (a chunk exists as rows, JSON, compressed and encrypted copies at once) and below the measured request-body limit (see Talking between sites). Rows are read unbuffered so a result set is never held twice.
-- **Leases with fencing (ADR 0011):** taking over a job increments a lease generation. Every cursor update is `UPDATE … WHERE lease_gen = mine`, and every exchange request carries the generation; the receiving site refuses any request with a generation lower than the highest it has seen for that job. A chunk that overran its lease can't act alongside its replacement.
+- **State in tables:** `jobs`, `job_steps` (cursors), `manifest`, `journal`, `id_map`, `baselines`. Nothing large is rewritten per chunk; comparisons are SQL joins.
+- **Chunks** work from a saved cursor within a budget, save it and return. Every chunk is safe to repeat:
+  - keyed tables: upserts; the affected-rows count tells a new row (1) from an update (2), and a 2 outside a retry means two incoming rows collided on a unique key, which stops the job naming the row;
+  - tables without a unique key: the applied **row offset** is stored in the same transaction as the insert, so a retry with a different chunk size skips exactly what was applied;
+  - very large values appended with `… WHERE pk = ? AND LENGTH(col) = :offset`, so a repeated piece is ignored;
+  - file ranges written by offset.
+- **Budget:** time (5 → 20 s, capped at a third of the lower `max_execution_time` and 90 s end to end) and size (a quarter of the lower `memory_limit`, below the measured body limit).
+- **Leases and fencing:** taking over a job increments its lease generation; cursor updates and each chunk's writes check it in the same transaction; every exchange request carries it and the receiving site refuses lower generations (T12.4).
 - **Drivers:**
-  - **The open screen:** asks for the next chunk as soon as the last returns.
-  - **Background (R3):** where available, the chunk replies first and keeps working (`fastcgi_finish_request()`, `litespeed_finish_request()`). Otherwise the next chunk is started with a request to its own site through the exchange route, signed with a site-local subkey (T3.5, amended), with a 1-second connect timeout and certificate checks off for this request only, as WordPress core does for its own loopbacks. It goes through compatibility mode like any exchange request.
-  - **WP-Cron:** an event scheduled only while a job exists restarts a job whose lease has lapsed. Behind full-page caching or Cloudflare, where WP-Cron may never fire, the plugin's admin screens and every exchange request also check for lapsed jobs.
-  - **WP-CLI:** chunks in a loop in one process.
-- **Pause, resume, cancel:** flags the next chunk reads. Cancel before the commit leaves the receiving site untouched; its temp tables and staging are removed.
-- **Abandoned jobs:** the receiving site's daily clean-up removes temp tables and staging folders of jobs inactive for 24 hours (never backups), and the plugin screen lists any that exist.
-- **Version skew:** every envelope carries a protocol version; a mismatch stops at the handshake naming which site to update. While a job holds the site's lock, automatic updates of this plugin are held back (`auto_update_plugin`, `upgrader_pre_install`) and resume afterwards.
+  - **The open screen.**
+  - **Background (R3):** `fastcgi_finish_request()`/`litespeed_finish_request()` where available; otherwise a signed self-request through the exchange route (T3.5), 1-second connect timeout, certificate checks off for that request only. Behind Cloudflare, the site's own address must be in the R7a rule too; the screen says so.
+  - **WP-Cron:** scheduled only while a job exists; plus a lapsed-job check on the plugin's screens and on every exchange request.
+  - **WP-CLI:** a loop in one process.
+- **Cancel** before the commit leaves the receiving site untouched and removes temp data.
+- **Abandoned jobs:** after 24 hours without activity, the receiving site removes their temp tables and staging, except jobs waiting for the person (conflicts, "Commit anyway").
+- **Updates held:** while a job holds a site's lock, automatic updates of WordPress, plugins and themes are held (`automatic_updater_disabled`), and released afterwards.
+- **Version skew:** protocol version in every envelope; a mismatch stops at the handshake naming which site to update.
+- **Plugins loaded:** Check and Plan run with all plugins loaded, so other plugins' filters (ignore rules, pairs, registries) apply; their results are stored in the job. Transfer chunks run under compatibility mode. After runs with all plugins loaded.
 
 ### Steps of a push or pull
 
 | # | Step | Where | What happens | Requirements |
 |---|---|---|---|---|
-| 1 | Connect | both | Signed handshake: protocol version, WordPress and PHP versions, `db_version`, prefix, limits, clocks, switches, the largest request body each way gets through (probed with growing test requests) | C1, C3, T2.2, T4 |
-| 2 | Check | both | S6 plus: database permissions (create, alter, rename, drop on an empty test table), the receiving filesystem's case and Unicode behaviour (probe file), staging on the same device as each part, `db_version` not newer than the receiving core, active plugins' "Requires PHP" and "Requires at least" met, foreign keys and triggers on swapped tables, `sodium`, salts not sample text, another install sharing the database (a longer prefix with its own `options` table) | S6, W1c |
-| 3 | Plan | both | Exact row counts (`COUNT(*)` per table in chunks), file manifests, compare, ignore rules, collation mapping and unique-key collisions, merge classification | M0–M10, M8d, X2–X7, P1 |
-| 4 | Confirm | initiating | Counts, sizes, estimated database growth (old plus new tables), what each rule left out, what is overwritten, the receiving site's address (typed for production) | S7, T8.3 |
-| 5 | Database | both | Rows read as raw bytes on the serving site, sent, replaced and written to temp tables; each chunk verified end to end (row count and a hash of the bytes sent) before it is acknowledged | M1, F1–F3, S1 |
-| 6 | Files | both | Changed files into staging with their final permissions; each range hashed and checked | M2–M9 |
-| 7 | Verify | receiving | Rows written equal rows sent per table; files equal their manifest hashes (from the range hashes, not re-read) | S1 |
-| 8 | Freeze and final changes | receiving | Writes to the receiving site are briefly held (see Freeze); drift since Plan is measured and, for a merge, re-classified; for an overwrite, drift stops the job and is shown | S1, X8 |
-| 9 | Keep | receiving | What the receiving site keeps (S4) copied into the temp tables | S4 |
-| 10 | Commit | receiving | One signed `commit` request hands over; the receiving site runs the database rename and the file journal with its own drivers and finishes or undoes it on its own | S1, S2 |
-| 11 | After | receiving | Object cache flushed in the commit request; then, in a request with all plugins loaded: caches, permalinks, page builders' generated CSS, OPcache, term counts, chosen actions, history, baselines, email | W3, P4, P5, X2, T4.5 |
-| 12 | Clean up | receiving | Temp files now; backups as R6 says | R6, T7.5 |
+| 1 | Connect | both | Handshake: protocol version, WordPress and PHP versions, `db_version`, prefix, limits, clocks, switches, largest body each way (probed) | C1, C3, T2.2, T4 |
+| 2 | Check | both | S6 plus: database permissions (on an empty test table), `sodium` extension, filesystem case and Unicode behaviour (probe), storage on the same device as each part, `db_version` not newer than the receiving core, active plugins' "Requires PHP" and "Requires at least", foreign keys and triggers, salts not sample text, other installs sharing the database | S6, W1c |
+| 3 | Plan | both | Row counts, file manifests on both sides, ignore rules on both sides, compare, collation mapping, merge classification, ID block reserved (merges and kept rows) | M0–M10, P1, X2–X7 |
+| 4 | Confirm | initiating | Counts, sizes, database growth, what rules left out, what is overwritten, the receiving site's address (typed for production; notes that sites without an environment type count as production) | S7, T8.3 |
+| 5 | Database | both | Rows read as raw bytes, sent, replaced, written to temp tables; row counts checked per chunk | M1, F1–F3, S1 |
+| 6 | Files | both | Into staging with final permissions; whole-file check (ADR 0006) | M2–M9 |
+| 7 | Verify | receiving | Rows written equal rows sent; files equal their checks; tables that grew on the serving site reported | S1, P2 |
+| 8 | Drift | receiving | Changes on the receiving site since Plan, measured (see Drift and the commit) | RA1 |
+| 9 | Keep | receiving | S4 items copied into temp tables | S4 |
+| 10 | Commit | receiving | One request, under maintenance, renames tables and code folders (ADR 0011) | S1, S2 |
+| 11 | After | receiving | All plugins loaded: caches, permalinks, page-builder CSS, OPcache, term counts, chosen actions, history, baselines, alerts, sign-in hand-over | W3, S5, P4, P5, X2, T4.5 |
+| 12 | Clean up | receiving | Temp data now; backups as R6 (RA2) | R6, T7.5 |
 
-Export, import, find and replace on its own, merge and rollback use the subset they need. Find and replace on its own (F4) on a live site also freezes for its final rename.
+Export, import, find and replace on its own, merge and rollback use the subset they need.
 
-### Freeze (proposed amendment to S1)
+### Drift and the commit (RA1, ADR 0011)
 
-The swap replaces whole tables, so anything written to the receiving site between Plan and Commit would otherwise end up only in the backup. To prevent that silently:
-
-- **Drift detection, always:** just before the commit, the receiving site compares each swapped table with the Plan step's snapshot (`MAX(pk)`, row count, and the newest `post_modified_gmt`, `comment_date_gmt`, `user_registered`, order dates). Any change is shown by table and type.
-- **Freeze window:** from the final drift check to the end of the commit (normally seconds), the receiving site answers visitor writes with WordPress's maintenance response (`503`, `Retry-After`): front-end form posts, REST and AJAX writes, logins, WooCommerce checkout. Reads continue. Proposed default: on for sites whose environment type is `production`, off for others.
-- **Merges** re-classify the drifted rows during the freeze, so new orders and edits are merged, not lost.
-- **Overwrites** (push, pull, import) with drift stop before the commit and show what changed, with "Commit anyway" or "Cancel".
-- **Rollback** shows how many rows were written since the commit before it runs, and freezes the same way.
+- **Before the commit (outside maintenance):**
+  - **Overwrites:** each swapped table, except volatile data (cron, transients, `rewrite_rules`, sessions, Action Scheduler), is compared with the Plan snapshot: new keys and newer dates (`post_modified_gmt`, `comment_date_gmt`, `user_registered`, order dates). If anything changed, the job waits and shows it, with the site fully open. "Commit anyway" commits; whatever the final check then finds is recorded in the job's history, and it doesn't ask again.
+  - **Merges:** the receiving site's swapped tables are re-hashed in a chunked pass and re-classified, so edits without dates (options, meta, terms) are seen too.
+  - **Kept rows (B2):** rows of left-out types with keys above the snapshot are copied again.
+- **The commit:** one PHP request on the receiving site, holding `GET_LOCK('honeill_sm_commit', 0)` (released by MySQL if the process dies):
+  1. records the intent (renames and moves) in the journal;
+  2. writes WordPress's `.maintenance` file, so every request (reads included) gets the standard "briefly unavailable" page for the seconds that follow (it expires by itself after 10 minutes if anything crashes); WP-CLI and cron runs started by this plugin's must-use plugin check the lock and wait;
+  3. a last quick drift check (new keys and dates only); rows found are copied in for merges and kept rows, and recorded for overwrites;
+  4. the database `RENAME` (live to backup first, then temp to live, in one statement), with `lock_wait_timeout = 2` (MariaDB `WAIT 2`), up to 5 tries;
+  5. the code folders (themes, plugins, must-use plugins) swapped with two renames each, and media replacements moved by the journal;
+  6. object cache flushed; OPcache invalidated for replaced PHP files;
+  7. `.maintenance` removed.
+- **Media that is new** (paths that don't exist yet) is moved before the commit, outside maintenance, since nothing refers to it until the database swaps.
+- **After the commit:** backup tables are scanned for rows newer than the final drift check; any found are reported, so nothing that slipped through is lost silently.
+- **Recovery:** if the request dies part-way, the journal lets the next request (any admin or exchange request, or WP-Cron, once maintenance has expired) finish or reverse the commit under the same lock.
+- **Rollback:** the same procedure in reverse; it first shows how many rows have been written since the commit.
 
 ## Talking between sites
 
 ([ADR 0002](decisions/0002-exchange-protocol.md))
 
-- **Route:** `POST /wp-json/honeill-site-migration/v1/exchange` (and `?rest_route=`), one path for a firewall rule (R7a, T3.1).
-- **Encoding:** the body is JSON (`application/json`, which web-application firewalls such as ModSecurity's default rules accept; `application/octet-stream` is often blocked) with the ciphertext base64-encoded. If the handshake finds JSON bodies refused, it falls back to `multipart/form-data`. Responses are `application/json` so CDNs don't rewrite them.
-- **Headers (signed):** protocol version, connection ID, direction (`req`/`resp`), receiving site's address, timestamp, nonce, job ID, lease generation, operation and part, and the HMAC-SHA-256 over all of those, the route and the body's hash. Carrying the operation and part in signed headers lets the switches be checked before decryption (amended T2.6).
-- **Body:** compressed (deflate, skipped for already-compressed types: images, video, archives), then XChaCha20-Poly1305 with a fresh random 192-bit nonce per message, under a subkey per direction (HKDF info `req`/`resp`), with the signed header string as associated data. A request can't be reflected back as a response.
-- **Order of checks:** size, protocol version, timestamp, signature, nonce (unique-key insert), lease generation, switches, then decrypt (T2.6).
-- **Request size:** the handshake probes the largest body each way; chunks stay under it. A `413` shrinks the chunk and retries; it is never reported as a firewall block. Push ranges start at 512 KB (Nginx's default limit is 1 MB).
-- **Compatibility mode (B7, T3.2):** the must-use plugin verifies the signature, then limits plugins for that request. If `mu-plugins` isn't writable, the plugin runs without it and says so. Anything that needs other plugins (the After step) runs in a request with all plugins loaded.
-- **REST blocked:** plugin-based blocks are lifted by compatibility mode for signed requests; host-level blocks are detected at the handshake and named (P2, R7).
-- **Client:** WordPress's HTTP API (`WpOrg\Requests\Requests` since WordPress 6.2), certificates checked except for local development addresses (T2.5), no redirects followed on exchange requests, response size and time capped, basic auth (C4). Up to three file requests at once.
-- **Retries (R2):** back-off 2–32 s, `Retry-After` honoured (R6); firewall blocks named, not retried (R7, R7a).
-- **Rate limiting (T3.4):** behind Cloudflare, the visitor's address comes from `CF-Connecting-IP` only when the request arrives from Cloudflare's published ranges (configurable for other proxies). Too many failed signatures get an immediate `429`, never a `sleep()`.
-- **Failures (P2):** one table of known failures (kind, detection, fix, Help-tab entry); every error becomes a structured record before reaching the screen.
+- **Route:** `POST /wp-json/honeill-site-migration/v1/exchange` (and `?rest_route=`).
+- **Encoding:** `application/json` body with the ciphertext base64-encoded (accepted by common web-application firewall rules, unlike `application/octet-stream`); `multipart/form-data` fallback found at the handshake; responses `application/json`.
+- **Signed headers:** protocol version, connection ID, direction, receiving site's address, timestamp, **replay nonce** (128-bit, stored), job ID, lease generation, operation, part; HMAC-SHA-256 over these, the route and the body hash.
+- **Body:** deflate (not for compressed types), then XChaCha20-Poly1305 with a fresh random 192-bit **AEAD nonce**, under per-direction subkeys (HKDF `req`/`resp`), associated data = the signed headers. Requires the `sodium` extension (RA6).
+- **Checks in order:** size, version, timestamp, signature, replay nonce, lease generation, connection permission and switches, decrypt.
+- **Size:** the handshake probes the largest body each way; `413` shrinks and retries; pushes start at 512 KB.
+- **Compatibility mode (B7):** the must-use plugin verifies the signature, then limits plugins. If `mu-plugins` isn't writable, the plugin runs without it and says so.
+- **Client:** WordPress's HTTP API (`WpOrg\Requests\Requests`), certificates checked except to local development addresses, no redirects on exchange, caps on size and time, basic auth (C4), up to three file requests at once.
+- **Retries (R2):** back-off 2–32 s, `Retry-After` honoured; firewall blocks named (R7, R7a), `413` handled as above.
+- **Rate limiting:** proxy-aware (`CF-Connecting-IP` only from Cloudflare's ranges); immediate `429`.
+- **Failures (P2):** one table of known failures with detection, fix and Help-tab entry.
 
 ## Database
 
 ([ADR 0003](decisions/0003-database-temp-tables-and-atomic-swap.md), [ADR 0004](decisions/0004-row-transfer-format.md))
 
-### Reading and writing rows
+### Connection and bytes
 
-- **Raw bytes:** rows are read on a connection with `character_set_results = binary`, so every value travels as the bytes stored, whatever the table's declared charset (old `latin1` tables holding UTF-8 included). Each column's declared charset travels with the table definition. The receiving site writes with prepared statements on WordPress's own `mysqli` connection (`$wpdb->dbh`) using binary-safe parameters, not `$wpdb->query()`, whose invalid-text stripping would refuse or alter them.
-- **Keyset paging:** `WHERE pk > :last ORDER BY pk LIMIT n`; composite keys expanded as `(a > :a) OR (a = :a AND b > :b)`; cursor values bound as binary. Tables with no key are read by `OFFSET` with a warning (and their writes de-duplicated by chunk number).
-- **Generated columns** are left out of reads and inserts and rebuilt by the definition. `BIT`, `FLOAT`, `DOUBLE` and `DECIMAL` are read as exact text or binary.
-- **Very large values:** a value bigger than the chunk's size budget is sent in pieces and written piece by piece (`UPDATE … SET col = CONCAT(col, ?)`). One bigger than the receiving `max_allowed_packet` is found by a per-chunk length check (not a whole-table scan) and stops the job naming the table, row and setting.
-- **A site that changes while it is read:** rows written to the serving site during the read may be missed or arrive without their meta; Verify reports tables that grew (P1, P2).
+- The plugin opens **its own `mysqli` connection** from the `DB_*` constants (the primary database, even when a `db.php` drop-in such as HyperDB is installed), with `SET NAMES binary` and a strict `sql_mode`. Rows are read and written on it, so values are the stored bytes both ways, and WordPress's own connection is never changed. **Spike:** confirm byte-for-byte round trips for `latin1` tables holding UTF-8, and how MySQL `JSON` columns accept binary-charset values (convert with `CONVERT(? USING utf8mb4)` if needed).
+- Reads are unbuffered on this connection only; nothing else uses it.
+- **Keyset paging:** `pk > :last`, composite keys expanded; cursors bound as binary. Tables without a key by `OFFSET`, with the row-offset rule above and a warning.
+- **Generated columns** left out of reads and inserts; `BIT`, floating and `DECIMAL` types read exactly.
+- **Very large values:** sent in pieces, appended idempotently (above); find and replace then runs on the assembled value in its own chunk if it fits within about a sixth of `memory_limit`, otherwise the value is left unchanged and listed (F3). Values over the receiving `max_allowed_packet` are found per chunk and stop the job naming the setting.
 
-### Table definitions
+### Table definitions and names
 
-- Parsed and rebuilt from an allow-list (T5.2), written from a corpus of real schemas: core, WooCommerce, Action Scheduler, Yoast, Rank Math, Wordfence, Gravity Forms, WPML.
-- **Collations:** a full mapping in both directions (MySQL 8's `utf8mb4_0900_*`, MariaDB 11's `utf8mb4_uca1400_*`, back to `utf8mb4_unicode_520_ci` and `utf8mb4_unicode_ci`). Where a unique index's collation changes, Plan runs a collision query on the serving site (`GROUP BY … COLLATE target HAVING COUNT(*) > 1`) and lists collisions before anything is written.
-- **JSON columns** map to MySQL `JSON` or MariaDB's `LONGTEXT` with `json_valid()`; values in MySQL `JSON` columns are normalised by MySQL itself and are compared as JSON, not bytes.
-- **Foreign keys** are accepted (amended T5.2). Constraint names in temp tables get a job suffix (they are unique per database). If a swapped table is referenced by a table outside the job, that table joins the job, so the whole set still swaps in one `RENAME`.
-- **Triggers and views** on swapped tables are listed in Check and warned about; triggers aren't recreated (T5.3).
-- **Names:** a temp or backup name that would pass 64 characters gets a short hashed name, recorded in the job.
-- **`AUTO_INCREMENT`:** taken from `MAX(pk) + 1` (MySQL 8 caches `information_schema` values for up to 24 hours; the session sets `information_schema_stats_expiry = 0` wherever sizes are read).
+- Rebuilt from an allow-list written from real schemas (core, WooCommerce, Action Scheduler, Yoast, Rank Math, Wordfence, Gravity Forms, WPML).
+- **Collations:** full two-way mapping (`utf8mb4_0900_*`, `utf8mb4_uca1400_*`, `unicode_520`, `unicode`); unique-key collisions caught on write by the affected-rows rule, and in Plan where the serving site supports the target collation.
+- **JSON columns:** mapped between MySQL `JSON` and MariaDB's `LONGTEXT` with `json_valid()`; compared as JSON.
+- **Foreign keys:** constraint names get a job suffix (any earlier suffix stripped first); tables referencing a swapped table join the job.
+- **Triggers and views** on swapped tables: listed in Check with a warning.
+- **Own prefixes:** temp tables `hsmt{job}_…` and backups `hsmb{job}_…`, never starting with the site's prefix (Check refuses a site prefix that would make them collide); excluded from every table list, export and pull. Names over 64 characters are hashed short and recorded.
+- **`AUTO_INCREMENT`:** for overwrites, the larger of the incoming `MAX(pk) + 1` and the receiving table's current counter, so order numbers never go backwards; `information_schema_stats_expiry = 0` wherever sizes are read.
 
 ### Prefixes, own data and shared databases
 
-- **Different prefixes:** tables are renamed to the receiving prefix, and an explicit list of WordPress's prefixed names is rewritten: the `{prefix}user_roles` option; user meta `{prefix}capabilities`, `{prefix}user_level`, `{prefix}user-settings`, `{prefix}user-settings-time`, `{prefix}dashboard_quick_press_last_post_id`, `{prefix}persisted_preferences`; and their `{prefix}{blog_id}_` forms on multisite. Plugins can add to the list with a filter. Nothing else beginning with the prefix (such as `wp_rocket_…`) is touched.
-- **This plugin's own data** (options and tables) is excluded at read time on the serving site, for every action, and kept on the receiving site (S4, T1.5).
-- **Shared databases:** if another install's tables share the prefix's start (`wp_` and `wp_shop_`), Check asks which tables belong to this site.
+- **Different prefixes:** tables renamed to the receiving prefix; an explicit list of WordPress's prefixed names rewritten (`{prefix}user_roles`; `{prefix}capabilities`, `{prefix}user_level`, `{prefix}user-settings`, `{prefix}user-settings-time`, `{prefix}dashboard_quick_press_last_post_id`, `{prefix}persisted_preferences`; `{prefix}{blog_id}_` forms on multisite), extendable by filter.
+- **Own data:** this plugin's options and tables are never read on the serving site and are kept on the receiving site.
+- **Shared databases:** another install's tables under a longer prefix are detected; Check asks which tables are this site's.
 
-### Commit, backups and rollback
+### What the receiving site keeps (S4)
 
-- **Commit (ADR 0011):** run by the receiving site. It records the intended renames and moves first; then `SET SESSION lock_wait_timeout = 5` (and `RENAME TABLE … WAIT 5` on MariaDB) so a long query holding a table can't make the rename queue every page load behind it; retried up to 5 times with back-off, then "tables busy" (P2) with nothing changed. The object cache is flushed (`wp_cache_flush()`) in the same request, straight after the rename.
-- **Crash safety:** MySQL 5.7 and MariaDB before 10.6 lack crash-safe DDL; the recorded intent lets the receiving site finish or reverse a part-done rename on its next request.
-- **Backups:** the replaced tables are renamed to a backup prefix unique to the job, with no copy. Database backups are protected by the same database credentials as the live tables (amended T7.4). "Back up all tables" or chosen tables also copies the others (B6).
-- **Retention (proposed amendment to R6):** keep at most 2 backups per site (configurable 1–5), each for up to 7 days, whichever limit is reached first; shown with their size.
-- **Rollback (S3):** the reverse rename, frozen and fenced the same way.
+- Its address (`home`, `siteurl`), this plugin's options, `admin_email` and `new_admin_email`, and the chosen options (blog visibility, active plugins, any listed).
+- **This plugin always stays active:** its own basename is added to the incoming `active_plugins` (or `active_sitewide_plugins` on multisite) whatever the sending site had, so the receiving site never loses the plugin during After or rollback.
+
+### Backups and rollback (S2, S3, RA2)
+
+- Replaced tables become the job's `hsmb…` backup with no copy; "all tables" or chosen tables also copied (B6). Database backups are protected by the database credentials (A11).
+- At most 2 backups per site (setting 1–5), each up to 7 days, whichever first.
+- Rollback: the commit procedure in reverse, under maintenance; it also deletes that job's baselines and ID-map rows on its site and marks the connection's baselines as needing a fresh start (ADR 0007).
 
 ### Leaving data out (B2, B3, M1)
 
-- Row filters (B3) are applied on the serving site as rows are read; children (meta, comments, term relationships, order items) follow their parent.
-- **Kept rows (B2):** when a post type is left out, the receiving site's rows of that type and their children are copied table to table into the temp tables (no find and replace). Their outbound references (attachments, terms, authors, parents, WooCommerce lookup tables) are checked against the incoming data using the reference registry (ADR 0010): an entity they point at is kept too, renumbered through the ID map if its ID clashes, and anything that still can't be resolved is listed on the plan for confirmation. Term counts are recounted after the commit.
-- **"Only tables that changed" (M1):** decided per table from a canonical digest computed in chunks (the merge's per-row hashes, ADR 0007), not `CHECKSUM TABLE`, whose result differs between versions for identical data.
+- Row filters (B3) on the serving site; children follow their parents.
+- **Kept rows (B2):** the receiving site's rows of left-out types, and their children, are copied into the temp tables with their IDs unchanged (no find and replace). Their references are assumed to point at the same IDs in the incoming data; references that point at nothing in the incoming data are listed on the plan. Incoming rows whose IDs clash with kept rows are renumbered from the reserved ID block (ADR 0010) and listed. New kept rows are re-copied before the commit (Drift). Term counts recounted in After.
+- **"Only tables that changed" (M1):** each side compares a chunked digest of each table with its own digest from the last job with that connection; a table changed on either side is sent. The first job sends all chosen tables.
 
-### Staying logged in (S5)
+### Staying logged in (S5, A14)
 
-- Before the commit, if the person's login exists in the incoming users table, their current `session_tokens` are copied into the incoming user meta.
-- The response to the commit request itself sets a fresh login cookie, so the screen's next request is accepted.
-- If the commit was run in the background, a one-time sign-in link (hashed in the plugin's table, valid 15 minutes, single use) is shown on the initiating site and emailed to the address captured at the start.
+- Before the commit, the initiating screen gets a one-time **sign-in token** (random, stored hashed in the plugin's table with the person's login and a browser-bound cookie, valid 15 minutes, single use).
+- After the commit, the screen exchanges it on the receiving site: if the same login exists in the incoming users table and is an administrator, `wp_set_auth_cookie()` logs them in; otherwise the screen lists the incoming administrator logins.
+- No exchange response ever sets a cookie; nothing is emailed.
+- For a push (the receiving site is the other site), the screen shows a link to the receiving site that carries the token for the same exchange there.
 
 ## Find and replace
 
 ([ADR 0005](decisions/0005-find-and-replace-engine.md))
 
-- **Pairs (F1):** from both sites' `home`, `siteurl`, `ABSPATH`, `WP_CONTENT_DIR` and `wp_upload_dir()` (addresses and paths), in every form: with and without `www`, `http`/`https`, protocol-relative, JSON-escaped, URL-encoded (`%2F` and `%2f`). Sorted longest first.
-- **One pass:** all literal pairs are applied together with `strtr()`, which takes the longest match at each position and never re-replaces its own output, so `example.com` to `staging.example.com` can't become `staging.staging.example.com`.
-- **Host boundary:** an address pair only matches when the next character can't continue a host name (not `[A-Za-z0-9.-]`), so `example.com` never rewrites `example.com.au`.
-- **Custom pairs (F2):** applied after, in order; case-insensitive pairs use case-insensitive matching; regular expressions run with a backtrack limit and `preg_last_error()` checked every time: on any error the value is left unchanged and listed (F3).
-- **Fast path:** a value goes to the parsers only if it contains a find string (case-insensitively where needed), looks like base64 (`^[A-Za-z0-9+/\r\n]+={0,2}$`, at least 16 characters, length a multiple of 4), or a regular-expression pair is set.
-- **Serialised PHP:** the plugin's own walker edits `s:` strings and rewrites their byte lengths, recursing into strings that hold serialised data, JSON or base64; handles `a:`, `O:`, `E:` (enums), `r:`/`R:`, `d:` (including `INF` and `NAN`); treats `C:` payloads and anything unparseable as unchangeable, listed. Never `unserialize()` (T5.4).
-- **JSON:** `json_decode` only detects JSON; a tokeniser edits string tokens in place (unescape, replace, re-escape that string in its own style, splice back), so numbers, `{}` and `[]`, key order and whitespace are untouched.
-- **Byte-safe:** replacement works on bytes; serialised lengths are byte counts.
-- **Very large values** above a threshold (default 64 MB) are skipped and listed rather than risking memory (F3).
+- **Pairs (F1):** from both sites' `home`, `siteurl`, `ABSPATH`, `WP_CONTENT_DIR`, `wp_upload_dir()`, in every form (`www`, `http`/`https`, protocol-relative, JSON-escaped, URL-encoded either case), longest first.
+- **Address pairs:** one `preg_replace_callback` over an alternation of the escaped addresses, longest first, with the lookahead `(?![A-Za-z0-9-]|\.[A-Za-z0-9])`: a single left-to-right pass that never re-replaces its own output, doesn't touch `example.com.au`, and still matches `https://example.com.` at the end of a sentence. `preg_last_error()` checked; on error the value is left unchanged and listed.
+- **Path pairs and custom literal pairs (F2):** `strtr()` (longest match, never re-replaced); custom regular expressions after, in order, with errors checked the same way; case-insensitive pairs matched case-insensitively.
+- **Fast path:** parse only if a find string appears (case-insensitively where needed), the value has base64 shape, or a regular-expression pair is set.
+- **Serialised walker:** edits `s:` strings and byte lengths, recursing into serialised, JSON and base64 strings; handles `a:`, `O:`, `E:`, `r:`/`R:`, `d:` (incl. `INF`, `NAN`); `C:` and anything unparseable left unchanged and listed. Never `unserialize()`.
+- **JSON tokeniser:** validates and edits string tokens in place in their own escaping; nothing else changes. No `json_decode`.
 - **Skips:** GUIDs unless chosen (B4), chosen columns (B5), this plugin's data.
+- **Preview and dry run (F5, B5):** for a push or pull, a dry run streams the rows to the receiving site and runs the engine with no writes, recording counts per table and sample changes; the screen says it costs a full read. Find and replace on its own (F4) runs the preview first, then copies and swaps only the tables where it found matches.
 
 ## Files
 
 ([ADR 0006](decisions/0006-file-comparison-and-transfer.md))
 
-- **Parts:** media, themes, plugins, must-use plugins, other `wp-content`, root files. Each part's base folder is resolved once (it may itself be a link to another volume).
-- **Links:** followed only if the target stays inside the same part's resolved base; never to `wp-config.php`; visited real paths remembered to stop loops; `realpath()` failing (for example under `open_basedir`) means skipped and listed.
-- **Manifest:** walked with a saved sorted-name cursor per folder (folders with 100,000 entries aren't re-listed from the start each chunk); stored in the `manifest` table. Hashes are computed lazily: only where sizes match on both sides, cached by path, size and modified time. A pull into an empty site hashes nothing.
-- **Compare (M9):** with keys folded to the receiving filesystem's behaviour (case-folding and Unicode NFC where Check found it insensitive). A path that folds to an incoming path is never deleted under M10. Collisions within the serving site's list are listed.
-- **Ignore rules (M8):** gitignore syntax, own matcher, sources in order: starting rules, connection and site defaults, profile (adding or replacing, M8a), `.migrateignore` and optional `.gitignore` in folders (M8b). **Starting rules (M8c)** also leave out host drop-ins (`object-cache.php`, `advanced-cache.php`, `db.php`), known host must-use plugins (SiteGround, WP Engine, Kinsta, GoDaddy and others in a maintained list), `.user.ini`, `php.ini` and `wordfence-waf.php`, each shown on the plan with the reason and a way to include it.
-- **Never accepted into media, either direction:** PHP-runnable extensions anywhere in the name and in any case (`.php`, `.php3`–`.php8`, `.phtml`, `.pht`, `.phps`, `.phar`, `.shtml`), and server configuration files (`.htaccess`, `.user.ini`, `php.ini`, `web.config`). The receiving site's existing protective `.htaccess` files in uploads are kept (T6.3, amended).
-- **Transfer:** small files packed many to a request; large files in ranges (512 KB pushes, larger pulls, adapting), each range hashed. Already-compressed types aren't deflated.
-- **Permissions:** a file or folder bound for the live tree is given the mode of the one it replaces, or WordPress's `FS_CHMOD_FILE` / `FS_CHMOD_DIR`, when its last range is written. Owner-only modes are only for the staging folder itself, backups, exports and logs.
-- **Same device:** staging and file backups go outside the web root only when that is on the same device as the part (`stat()` device compared). Otherwise under `wp-content` with T7.1's protections, and backed-up or staged files that could run as code get a `.hsmbak` suffix until they are moved into place or restored (amended T7.4).
-- **Code parts swap whole folders:** for each theme, plugin and must-use plugin in the job, the complete new folder is built in staging (unchanged files copied from the live folder, changed files from the transfer; files the sending site no longer has left out) and swapped with two renames. No request ever sees a half-old, half-new plugin, and files a new version removed are gone (proposed default; M10 still governs files outside code folders). Each replaced PHP file is then invalidated in OPcache (`opcache_invalidate()`, or `opcache_reset()` where allowed).
-- **Media and other files:** moved one by one through the journal (intent written in bulk, progress marked every 500 moves, recovery checks which files exist).
-- **Never touched:** this plugin's folder and its must-use plugin.
-- **`wp-config.php`:** never served unless the serving site allows it (T4.3) and never accepted unless the receiving site allows it (amended T4.3). Never kept as a copy under the web root.
+- **Parts:** media, themes, plugins, must-use plugins, other `wp-content`, root files; base folders resolved once.
+- **Never touched, by any rule:** this plugin's folder, its must-use plugin and its storage folder, on both sites.
+- **Links:** followed only within the same part's resolved base; never to `wp-config.php`; loops detected; unresolvable means skipped and listed.
+- **Manifests on both sides,** with **ignore rules applied on both sides**: a path ignored on either side is neither sent, replaced nor deleted. Walked with a sorted-name cursor per folder.
+- **File checks (lazy):** a file's check is SHA-256 over the SHA-256 of each fixed 1 MiB block, computed only where sizes match on both sides, cached by path, size and modified time. The sending site computes it as it reads; the receiving site as it writes; they must match. After the last range the sender re-checks size and modified time and restarts the file if either changed.
+- **Compare (M9):** keys folded to the receiving filesystem's behaviour (case and Unicode NFC where Check found it insensitive); a path that folds to an incoming path is never deleted; collisions listed.
+- **Ignore rules (M8):** gitignore syntax; sources in order: starting rules (M8c, including host drop-ins, known host must-use plugins, `.user.ini`, `php.ini`, `wordfence-waf.php`, RA4), connection and site defaults, profile (adding or replacing, M8a), `.migrateignore` and optional `.gitignore` in folders (M8b). Each excluded path records the rule that excluded it, so the plan shows each rule's count and size (M8d).
+- **Media refusals (A9):** names with a PHP-runnable extension anywhere, in any case, and server configuration files, never accepted in either direction; the receiving site's protective `.htaccess` files kept.
+- **Transfer:** small files packed; large files in ranges (512 KB pushes, larger pulls, adapting); compressed types not deflated.
+- **Staging:** outside the web root when on the same device as the part (checked with `stat()`), otherwise under `wp-content` with T7.1's protections. Incoming `.htaccess` files are staged under a temporary name so they can't override the staging folder's own rules, and renamed when moved into place.
+- **Permissions:** a file or folder bound for the live site gets the mode of what it replaces, or `FS_CHMOD_FILE`/`FS_CHMOD_DIR`, when written (A10).
+- **Code folders swapped whole (RA3):** for each theme, plugin and must-use plugin in the job, the new folder is built in staging from the transferred files, the receiving folder's unchanged files, and the receiving folder's ignored paths (`.git/`, `node_modules/`, caches: carried over untouched). Files the sending site no longer has are left out, unless ignored. Swapped in the commit with two renames each.
+- **What can still be seen mid-swap:** a request already running when a folder is renamed may load files from the new folder; folders are swapped one after another within the maintenance window, so no new request sees a mix.
+- **Media and other files:** new paths moved before the commit; replacements and M10 deletions by the journal inside it.
+- **`wp-config.php`:** not served or accepted unless the site in question allows it (A6); backups of it only outside the web root, otherwise the job refuses to replace it.
 
 ## Merging
 
 ([ADR 0007](decisions/0007-three-way-merge.md), [ADR 0010](decisions/0010-cross-site-identity-and-id-map.md))
 
-- **Per-side baselines:** each site stores, per connection, its own hash of each row (by identity) and file as it stood at the end of the last job in which that item was in step. "Changed on this side" compares a side only with its own baseline, so differing addresses never matter. A cross-site comparison (with each side's address forms replaced by a placeholder) is used only to spot the same change made on both sides, and for the first merge; if it gets one wrong, the result is a conflict to answer, never a silent overwrite.
-- **Hashes are computed inline** as rows are read and written, not in a separate pass.
-- **Identity (ADR 0010):** a persistent **ID map** per connection records (table, ID on this site) ↔ (ID on the other site) whenever rows are matched by natural key or renumbered. Classification and every reference translation go through it. Matching by natural key (`user_login`, term slug and taxonomy, `option_name`) translates every reference to that entity (`post_author`, user meta, `term_relationships`, ACF term fields, menu locations) even when nothing clashes.
-- **Children:** meta rows, term relationships and order items belong to their parent; their identity is (parent identity, key, position) and they are renumbered with it, so they don't clash on `meta_id`.
-- **Which side is renumbered:** rows already on the receiving site never change ID (order numbers are seen by customers and held by payment gateways). Incoming clashing rows get IDs from `MAX(pk) + 1` on the receiving site, re-read during the freeze.
-- **References (registry):** ID columns; known meta; ACF fields by type; WooCommerce; content (block attributes, `wp-image-N`, gallery shortcodes, `?p=N`); and IDs held in options and theme mods (`page_on_front`, `page_for_posts`, `sticky_posts`, `site_icon`, `wp_page_for_privacy_policy`, `nav_menu_locations`, `custom_logo`, `widget_*`, `woocommerce_*_page_id`). References in data the registry doesn't describe can't be detected; the merge screen says so for those tables.
-- **Volatile data:** `cron`, `rewrite_rules`, transients, sessions (`wc_sessions`, `woocommerce_sessions`) and Action Scheduler tables are never merged; the receiving site keeps its own.
-- **Media path clashes:** renamed as WordPress does (`photo-1.jpg`), attachment data and every use of the address updated.
-- **Conflicts (X4)** are shown side by side with when each side changed; nothing is written while one is unanswered. **Deletions (X6)** follow the same three-way rule.
-- **No baseline yet:** differences are conflicts; "the newer one" can be applied to all posts and comments at once.
-- **Result:** written into temp tables, frozen, drift re-classified, committed like any job (X8). The other site is untouched.
+- **Baselines:** each site keeps, per connection, an 8-byte hash (`xxh3`) per row of the tables the registry knows, and per file, as it stood at the end of the last job in which that item was in step. Recorded only for connections with merging turned on (on by default; can be turned off to save space). Computed inline as rows are read and written.
+- **Two-phase:** baseline and ID-map rows are written tagged with their job and marked confirmed at the next handshake between the two sites. Unconfirmed rows from a job that was rolled back or never confirmed are discarded.
+- **Rollback** deletes its job's rows on its own site and marks the connection's baselines as needing a fresh start: the next merge behaves as if there were no baseline.
+- **Classify:** changed on a side means different from that side's own baseline. Changed on one side: taken. Changed on both: conflict (X4), unless a cross-site comparison with addresses replaced by a placeholder shows the same change. New on both: clash, renumbered. Deleted on one side: deleted, or a conflict if changed on the other (X6). Conflicts are shown side by side; nothing is written while one is unanswered.
+- **Identity and the ID map (ADR 0010):** natural keys where they exist, the ID map otherwise; children identified by parent, key and position; references translated through the map.
+- **Renumbering:** rows already on the receiving site never change ID. In Plan, an **ID block** is reserved per table by raising the receiving table's `AUTO_INCREMENT` to `MAX(pk) + 1 + n` (n = incoming rows that need new IDs, plus margin); renumbered rows take IDs from the block, so live rows created during the job land above it and nothing has to be renumbered again. MySQL 5.7 can reset the counter on restart, so the commit checks it again.
+- **References:** ID columns, known meta, ACF by field type, WooCommerce, content, options and theme mods (`page_on_front`, `page_for_posts`, `sticky_posts`, `site_icon`, `wp_page_for_privacy_policy`, `nav_menu_locations`, `custom_logo`, `widget_*`, `woocommerce_*_page_id`). Unregistered data: references can't be detected, and the screen says so.
+- **Volatile data** never merged; the receiving site keeps its own.
+- **Media path clashes:** renamed as WordPress does, attachment data and addresses updated.
+- **No baseline yet:** differences are conflicts; "the newer one" available for posts and comments.
+
+## Multisite (B12)
+
+Built in milestone 10, on this design:
+
+- **Whole network:** like a single site, with every table of every subsite and the network tables.
+- **Subsite to single site:** the subsite's `{prefix}{blog_id}_` tables mapped to the single site's prefix; its users (those with a role on that subsite) and their meta copied into the single site's user tables.
+- **Single site into a network, or subsite between networks:** the shared `users` and `usermeta` tables are rebuilt as temp tables holding the network's live rows plus the incoming users, matched by `user_login` (then email) through the ID map; new users renumbered from a reserved block; their `{prefix}{blog_id}_` capability keys mapped to the target subsite. These temp tables are swapped in the same `RENAME` as the subsite's tables. Users added to other subsites during the job are copied in by the drift step. `blogs`, `site` and `sitemeta` rows for the target subsite updated in the same way.
+- Only super admins can run any of it (T8.1).
 
 ## Export, import and the installer
 
 ([ADR 0008](decisions/0008-export-archive-formats.md), [ADR 0009](decisions/0009-blank-server-installer.md))
 
-- **ZIP (B9, E1):** `database.sql` (uncompressed) and `wp-content/` at the root, chosen root and core files, and `honeill-site-migration.json`. Local's documentation needs a `wp-content` folder and a `.sql` file; a 5 GB-plus ZIP64 export is drag-and-drop tested in Local during milestone 1's spikes. No encrypted ZIPs: an encrypted export is always `.hsm`.
-- **Encrypted archive (`.hsm`):** libsodium secretstream chunks, key from the export password with Argon2id (moderate limits, stored in the header). The derived key is kept between requests only encrypted with the site's salts-derived key, and deleted when the job ends.
+- **ZIP (B9, E1):** `database.sql` (uncompressed) and `wp-content/` at the root, chosen extras, `honeill-site-migration.json`. Never encrypted. **Spike:** a 5 GB-plus ZIP64 export imported into Local by drag and drop.
+- **`.hsm` (encrypted):** secretstream chunks; key from the password with Argon2id at the "interactive" limits (64 MiB), stored in the header; the derived key kept between requests only encrypted with the site's salts-derived key, deleted at the end.
 - **SQL:** `.sql` or `.sql.gz`.
-- **Writing across requests:** large files are stored without compression; other entries are deflated in per-request segments ended with a full flush, the final block marked last only at the end (PHP's deflate state can't be saved between requests). Local headers are patched in place, no data descriptors. The job keeps the last committed offset; a resumed chunk truncates the file to it first.
-- **Import (E2, E3):** chunked, resumable uploads or a server folder; SQL through the allow-list parser (amended T5.3: phpMyAdmin, Adminer, mysqldump and WP-CLI exports accepted) with table names rewritten to the temp prefix; then the same find and replace, checks, freeze and commit as a pull.
-- **Installer (E4, E4a):**
-  - generated per export, random name, archive given a random name too (T9.1);
-  - checks for `sodium` first and explains what to ask the host for;
-  - asks for the password (with a minimum strength enforced when exporting, or a generated passphrase), database details and new address;
-  - writes `wp-config.php` with the new database details and fresh salts;
-  - applies WordPress's `sql_mode` clean-up on its `mysqli` connection;
-  - keeps the database password between chunks in a `0600` file encrypted with a key held only in the browser's cookie;
-  - deletes itself, the archive and its files, and checks (T9).
+- **Writing across requests:** large files stored; others deflated in per-request segments ending in a full flush; local headers patched in place; resume truncates to the last committed offset.
+- **Import (E2, E3):** chunked uploads or a server folder; SQL through the allow-list parser (A8) with names rewritten to the temp prefix; then the same steps as a pull.
+- **Installer (E4, E4a):** generated per export; random names for installer and archive; requires `sodium` and says what to ask the host for; password strength enforced at export (or a generated passphrase); writes `wp-config.php` with new salts; WordPress's `sql_mode` clean-up; secrets between chunks in a `0600` file encrypted with a key held only in the browser's cookie; the derived archive key kept the same way; deletes itself, the archive and its files, and checks.
 
-## Settings, switches and profiles
+## Settings and switches
 
-- **Switches (C5, C7):** per action, part and direction; `HONEILL_SM_DISABLE` in `wp-config.php` and a filter lock them (C7a); checked from signed headers on every request (C7b, T4.2). Accepting pushes, serving pulls and each reverse direction start off (T4.1). Sending and receiving `wp-config.php` are off on every site.
-- **Connections (C6):** per-connection secrets and basic-auth passwords encrypted with a key from the salts (T1.3); the Check step warns if the salts are missing or sample text.
-- **Profiles (W1–W1d):** every choice; validated against a schema when imported (T5.5).
-- **Alerts (T4.5):** the recipient address is captured when the job starts (the incoming database could change `admin_email`); `admin_email` and `new_admin_email` are on the default keep list (S4). The alert is sent when an incoming push or merge starts and when it ends.
+- **Site-wide switches (C7):** per action and part; `HONEILL_SM_DISABLE` and a filter lock them (C7a); checked on every request from signed headers (C7b).
+- **Per connection:** accept pushes, serve pulls (A1), merging on or off.
+- **`wp-config.php`:** serving and accepting both off on every site.
+- **Secrets at rest:** encrypted with a key from the salts (T1.3); Check warns about missing or sample salts.
+- **Profiles (W1–W1d):** every choice; validated against a schema when imported.
+- **Alerts (T4.5, A7):** address captured at job start; sent when an incoming push or merge starts and ends.
 
 ## Progress
 
-- **Counted first (P1):** exact rows per table and bytes per file. Bars are units done of planned units, rows shown with the table's size marked "about".
-- **Estimates:** none until a step has run 30 seconds and done 5%; then from the last two minutes' rate.
-- **Screen readers:** a polite live region, every 10% and each step.
+- Exact rows per table and bytes per file counted first (P1); bars of units done of planned; table sizes marked "about".
+- No estimate before 30 seconds and 5%; then from the last two minutes' rate.
+- A polite live region for screen readers, every 10% and each step.
 
 ## Logs
 
-- Redacted **when written**, never later (T11.1): keys, secrets, signatures, nonces, passwords, bodies and row data never reach the log. MySQL error text is stored with quoted values replaced (`Duplicate entry '…'`).
+Redacted when written (T11.1, A12): no secrets, signatures, nonces, passwords, bodies or row data; quoted values stripped from MySQL errors.
 
 ## Other requirements
 
-- **Five actions plus rollback (B1):** all are jobs as above.
-- **Push and pull from either site (C2):** same code on both; the conductor rule decides who makes requests.
-- **Parts (M3–M7, B10):** themes (all, changed, active and parent, chosen), plugins (all, changed, active, chosen; this plugin never, M4), must-use plugins, other `wp-content`, root files (`wp-config.php` per A6); core files only in exports.
-- **SQL exports (B11), compression in transit (R4):** see Export and Talking between sites.
-- **History and recent jobs (B8, P4):** every job stays in the jobs table; any of the last 10 can be saved as a profile in one click.
-- **Running and managing profiles (W1a, W1b):** one click (or WP-CLI by name) still goes through Check and Confirm; the list edits, duplicates, renames, deletes and shows last run and result.
-- **Logs (P3):** shared logger plus a per-job log, downloadable, redacted when written.
-- **WP-CLI (B13, W2):** `wp honeill-sm push|pull|merge|export|import|find-replace|rollback|profile|log`, same options, switches and confirmation (`--yes`, T8.4).
-- **Developer hooks (W5):** `honeill_sm_before_step` and `honeill_sm_after_step` for every step (fired in the After request where other plugins are loaded; under compatibility mode only this plugin's hooks run), filters for switches, ignore rules, kept options, pairs, prefixed names and the registries. Listed as public API in the README.
+- **Five actions plus rollback (B1);** **push and pull from either site (C2).**
+- **Parts (M3–M7, B10):** themes (all, changed, active and parent, chosen), plugins (all, changed, active, chosen; never this plugin, M4), must-use plugins, other `wp-content`, root files; core only in exports.
+- **SQL exports (B11), compression (R4):** above.
+- **History and recent jobs (B8, P4):** every job in the jobs table; any of the last 10 saved as a profile in one click.
+- **Profiles (W1a, W1b):** one click or WP-CLI by name, still through Check and Confirm; edit, duplicate, rename, delete; last run and result.
+- **Logs (P3):** shared logger plus a per-job log, downloadable.
+- **WP-CLI (B13, W2):** `wp honeill-sm push|pull|merge|export|import|find-replace|rollback|profile|log`, same options, switches and confirmation (`--yes`).
+- **Developer hooks (W5):** `honeill_sm_before_step` and `honeill_sm_after_step` fire on the site running each step; hooks of other plugins only run in Check, Plan and After (compatibility mode limits plugins during transfer chunks), and the README says so. Filters for switches, ignore rules, kept options, pairs, prefixed names and registries are applied in Check and Plan.
 
 ## Where each security control lives
 
 | Controls | Where |
 |---|---|
-| T1 secrets | `keys.php`: per-connection secrets, HKDF subkeys, at-rest encryption from the salts, regenerate (stops transfers, never a commit) |
+| T1 secrets | `keys.php`: pairing codes, per-connection secrets, HKDF subkeys, at-rest encryption, revoke per connection (stops transfers, never a commit) |
 | T2 messages | `exchange.php` (ADR 0002) |
-| T3 endpoint | `exchange.php`; `mu-plugin/compat.php` verifies before limiting plugins; signed self-requests; proxy-aware `429`s |
-| T4 switches | `switches.php`; `wp-config.php` off both ways; allowed addresses; alerts captured at start |
-| T5 incoming data | `db-write.php`, `schema.php`, `sql-parser.php`, `serialised.php`, `json-strings.php`; profiles and ignore files validated |
-| T6 files | `files.php`, `file-commit.php`, `zip.php`: part-bound links, media refusals, path checks |
-| T7 files on disk | same-device staging outside the web root where possible, `.hsmbak` for code, permissions per A10, downloads through PHP, `.hsm` exports, clean-up |
-| T8 admins | `manage_options` (super admins on multisite), nonces, typed address for production, WP-CLI confirmation |
+| T3 endpoint | `exchange.php`; `mu-plugin/compat.php`; signed self-requests; proxy-aware `429` |
+| T4 permissions | per-connection accept/serve; `switches.php`; `wp-config.php` both ways; alerts |
+| T5 incoming data | own `mysqli` connection with prepared statements, `schema.php`, `sql-parser.php`, `serialised.php`, `json-strings.php` |
+| T6 files | `files.php`, `file-commit.php`, `zip.php` |
+| T7 storage | same-device staging, protections, permissions, `.hsm`, clean-up |
+| T8 admins | capability and nonce everywhere; super admins on multisite; typed address for production |
 | T9 installer | ADR 0009 |
-| T10 outbound | `client.php`: canonical address from discovery, no redirects on exchange, caps, basic auth only to its host |
-| T11 logs | redaction when written; generic refusal to unsigned callers; telemetry counts only |
-| T12 integrity | fencing, receiving-site commit, drift and freeze, lock time-out, own data never read (ADR 0011) |
-| T13 supply chain | no runtime dependencies; workspace repository controls; WordPress.org two-factor; `wp-release` |
+| T10 outbound | `client.php` |
+| T11 logs | redaction when written |
+| T12 integrity | fencing, `GET_LOCK`, journal, maintenance window, lock time-out, own data never read |
+| T13 supply chain | no runtime dependencies; workspace controls; WordPress.org two-factor |
+| T14 sign-in hand-over | one-time token, hashed, browser-bound, 15 minutes (A14) |
 
 ## What is stored
 
@@ -270,48 +286,45 @@ Provisional prefix `honeill_sm_`.
 
 | Where | Name | Holds |
 |---|---|---|
-| Table | `honeill_sm_jobs` | Jobs and history: status, step, counters, lease generation, result |
-| Table | `honeill_sm_job_steps` | Cursor per step |
-| Table | `honeill_sm_manifest` | Files per job and side: path hash, path, size, modified time, hash, compare result, ignore rule |
-| Table | `honeill_sm_journal` | Commit intent and progress: renames and moves |
-| Table | `honeill_sm_hashes` | File hash cache |
-| Table | `honeill_sm_baselines` | Per connection: identity and this side's hash per row and file |
-| Table | `honeill_sm_id_map` | Per connection: table, ID here, ID there |
-| Table | `honeill_sm_nonces` | Seen nonces until expiry |
-| Table | `honeill_sm_signin` | One-time sign-in links (hashed) |
+| Table | `honeill_sm_jobs`, `_job_steps` | Jobs, history, cursors, lease generation |
+| Table | `honeill_sm_manifest`, `_journal` | Files per job and side; commit intent and progress |
+| Table | `honeill_sm_hashes` | File check cache |
+| Table | `honeill_sm_baselines`, `_id_map` | Per connection, tagged by job, confirmed or not |
+| Table | `honeill_sm_nonces`, `_signin` | Replay nonces; sign-in tokens (hashed) |
 | Table | `honeill_sm_log` | Shared logger |
 | Option | `honeill_sm_settings`, `_switches`, `_connections`, `_profiles`, `_ignore_defaults` | Settings and encrypted connections |
+| Tables | `hsmt{job}_…`, `hsmb{job}_…` | Temp and backup tables |
 | Folder | Outside the web root on the same device, or `uploads/honeill-sm-{32 random}/` | Staging, file backups, exports |
-| Must-use plugin | `honeill-site-migration-compat.php` | Compatibility mode |
+| Must-use plugin | `honeill-site-migration-compat.php` | Compatibility mode and the commit lock check |
 
-Uninstall removes all of it, including backup and temp tables.
+Uninstall removes all of it.
 
 ## Code layout
 
-The plugin standard's layout. Final classes per area, none over about 800 lines:
+The plugin standard's layout; final classes per area, none over about 800 lines:
 
 | File | Area |
 |---|---|
-| `includes/jobs.php`, `drivers.php` | Jobs, steps, leases and fencing, drivers |
-| `includes/exchange.php`, `client.php`, `keys.php` | Envelope, route, HTTP client, secrets and subkeys |
-| `includes/switches.php`, `checks.php`, `errors.php` | Switches, Check step, known failures |
-| `includes/db-read.php`, `db-write.php`, `schema.php`, `collations.php` | Rows, definitions, collation map |
-| `includes/commit.php`, `freeze.php` | Commit, rollback, drift and freeze |
-| `includes/sql-parser.php` | SQL allow-list parser |
-| `includes/replace.php`, `serialised.php`, `json-strings.php` | Find and replace, serialised walker, JSON string tokeniser |
-| `includes/files.php`, `ignore.php`, `file-commit.php` | Manifests and transfer, ignore rules, folder swaps and journal |
-| `includes/merge.php`, `identity.php`, `registry-*.php` | Classification, ID map, identity and reference registries (core, WooCommerce, ACF, options) |
-| `includes/zip.php`, `archive.php`, `installer.php`, `installer/shell.php` | Archives and the installer |
-| `includes/screen-*.php`, `cli.php`, `help.php` | Screens, `wp honeill-sm`, Help tab |
+| `includes/jobs.php`, `drivers.php` | Jobs, leases, fencing, drivers |
+| `includes/exchange.php`, `client.php`, `keys.php`, `pairing.php` | Messages, route, client, secrets, pairing |
+| `includes/switches.php`, `checks.php`, `errors.php` | Switches, Check, known failures |
+| `includes/db-connection.php`, `db-read.php`, `db-write.php`, `schema.php`, `collations.php` | Own connection, rows, definitions |
+| `includes/commit.php`, `drift.php`, `signin.php` | Commit, rollback, drift, sign-in hand-over |
+| `includes/sql-parser.php` | SQL allow-list |
+| `includes/replace.php`, `serialised.php`, `json-strings.php` | Find and replace |
+| `includes/files.php`, `ignore.php`, `file-commit.php` | Files |
+| `includes/merge.php`, `identity.php`, `registry-*.php`, `multisite.php` | Merge, identity, registries, multisite |
+| `includes/zip.php`, `archive.php`, `installer.php`, `installer/shell.php` | Archives, installer |
+| `includes/screen-*.php`, `cli.php`, `help.php` | Screens, WP-CLI, Help tab |
 | `mu-plugin/compat.php` | Compatibility mode |
 
 ## Testing
 
-- **Without WordPress (`tests/run.php`, CI):** serialised walker and JSON tokeniser corpora; find-and-replace pairs (chaining, host boundary, regex errors, base64); SQL parser corpus of real exports (accepted and refused); schema allow-list corpus; collation map; path checks and media refusals; ignore rules; the envelope (every T2 case, reflection, fencing); ZIP writer and reader; `.hsm`; merge classification, ID map and renumbering fixtures.
-- **With WordPress (staging, Local, and SiteGround):** every acceptance criterion; commit under load (a long query holding a table); drift during a job; permissions after a push; latin1 tables; prefix changes; S5 login.
+- **Without WordPress (CI):** serialised walker and JSON tokeniser corpora; address pairs (chaining, `example.com.au`, end-of-sentence full stops, regex errors, base64); SQL parser corpus of real exports; schema corpus; collation map; paths, links and media refusals; ignore rules on both sides; the envelope (every T2 case, reflection, fencing); ZIP and `.hsm`; merge, ID map, reserved blocks, two-phase baselines and rollback fixtures.
+- **With WordPress (staging, Local, SiteGround):** every acceptance criterion; commit under a long-running query; drift with orders during a job; permissions after a push; `latin1` tables; prefix changes; S5; a theme with `.git/` and `node_modules/` pulled into Local; multisite.
 - **Security:** the threat model's tests, then `docs/security-review.md` before 1.0.0.
 
 ## Milestones
 
-1. **Spikes, before real code**, on staging, SiteGround, Local and a Cloudflare-fronted site: multi-table `RENAME` under load with `lock_wait_timeout`; `sodium` availability; background requests and `fastcgi_finish_request`; JSON-body requests through Cloudflare and ModSecurity; request-body limits; a throughput run on the generated R5 test site; a 5 GB-plus ZIP64 import into Local. Any failure changes this document first.
-2. Connection and transport. 3. Database. 4. Find and replace. 5. Safety (freeze, commit, backups, rollback). 6. Files. 7. Merging. 8. Export, import and installer. 9. WP-CLI and profiles. 10. Multisite (users through the ID map, `{prefix}{blog_id}_` mapping, `blogs` and `sitemeta`; ADR 0010 already covers identity). 11. Hardening, benchmark and security review.
+1. **Spikes, before real code** (staging, SiteGround, Local, a Cloudflare-fronted site): `RENAME` under load with a lock time-out; `.maintenance` commit timing; `sodium`; background requests and `fastcgi_finish_request`; JSON bodies through Cloudflare and ModSecurity; body limits; the own `mysqli` connection's byte round trips (`latin1`, `JSON` columns); a throughput run on the generated R5 site; a 5 GB-plus ZIP64 import into Local. Any failure changes this document first.
+2. Pairing and transport. 3. Database. 4. Find and replace. 5. Safety (drift, commit, backups, rollback, sign-in). 6. Files. 7. Merging. 8. Export, import, installer. 9. WP-CLI and profiles. 10. Multisite. 11. Hardening, benchmark, security review.

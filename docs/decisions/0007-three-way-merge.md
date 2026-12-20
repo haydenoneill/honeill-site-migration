@@ -23,13 +23,14 @@ How does a merge know who changed what?
 
 Option 4.
 
-- Each site stores, per connection, its own hash of each row (by identity, ADR 0010) and file as it stood at the end of the last job in which that item was in step. Hashes are computed inline as rows are read and written.
+- Each site stores, per connection with merging on (the default), its own 8-byte `xxh3` hash of each row in the tables the registry knows (by identity, ADR 0010) and of each file, as it stood at the end of the last job in which that item was in step. Computed inline as rows are read and written.
+- Baseline and ID-map rows are tagged with their job and confirmed at the next handshake; a rollback deletes its job's rows and marks the connection's baselines as needing a fresh start, so the next merge treats everything that differs as a conflict.
 - Changed on a side = differs from that side's own baseline.
 - Unchanged / changed on one side (taken) / changed on both (conflict, unless a cross-site comparison with address forms replaced shows the same change) / new on both (clash, renumbered through the ID map) / deleted on one side (deleted, or a conflict if changed on the other).
 - A row's baseline moves only when both sides hold the same content at the end of a job.
 - Volatile data (`cron`, `rewrite_rules`, transients, sessions, Action Scheduler) is never merged.
 - No baseline: everything that differs is a conflict, with "newer one" available for posts and comments.
-- Drifted rows are re-classified during the freeze (ADR 0011).
+- Rows changed on the receiving site during the job are re-classified before the commit (ADR 0011).
 
 ## Reasons
 
@@ -38,7 +39,7 @@ Option 4.
 
 ## Trade-offs
 
-- Baselines take about 100 bytes per row and file per connection.
+- Baselines take roughly 30 bytes per row and file per connection with merging on.
 - The first merge between two sites asks about more.
 
 ## Implications

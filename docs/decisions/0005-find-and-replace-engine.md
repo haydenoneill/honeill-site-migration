@@ -23,12 +23,13 @@ How are values found and replaced exactly, and only where intended?
 Option 3, on the receiving site as rows are written.
 
 - **Pairs:** from `home`, `siteurl`, `ABSPATH`, `WP_CONTENT_DIR`, `wp_upload_dir()`, in every form, longest first.
-- **Literal pairs** applied together with `strtr()` (longest match, never re-replaced), with a host boundary: an address only matches when the next character can't continue a host name.
+- **Address pairs:** one `preg_replace_callback` over an alternation of the escaped addresses, longest first, with the lookahead `(?![A-Za-z0-9-]|\.[A-Za-z0-9])`: one left-to-right pass that never re-replaces its output, skips `example.com.au`, and still matches before a full stop ending a sentence. Errors checked; on error the value is unchanged and listed.
+- **Path pairs and custom literal pairs:** `strtr()` (longest match, never re-replaced).
 - **Custom pairs** after, in order; case-insensitive where chosen; regular expressions with `preg_last_error()` checked, leaving the value unchanged and listed on error.
 - **Fast path:** parse a value only if it contains a find string (case-insensitively where needed), has base64 shape, or a regular-expression pair is set.
 - **Serialised walker:** edits `s:` strings and their byte lengths, recursing into strings that hold serialised data, JSON or base64; handles `a:`, `O:`, `E:`, `r:`/`R:`, `d:`; leaves `C:` and anything unparseable unchanged and listed.
-- **JSON tokeniser:** `json_decode` only to detect; string tokens edited in place in their own escaping; everything else byte for byte.
-- **Limits:** values over 64 MB are skipped and listed.
+- **JSON tokeniser:** validates and edits string tokens in place in their own escaping; everything else byte for byte; no `json_decode`.
+- **Limits:** values larger than about a sixth of `memory_limit` are left unchanged and listed.
 
 ## Reasons
 

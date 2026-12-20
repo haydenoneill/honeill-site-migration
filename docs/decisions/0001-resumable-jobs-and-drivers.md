@@ -27,7 +27,7 @@ Option 4.
 - **Chunks** work from a saved cursor within a budget of time (5 → 20 s, capped by both sites' limits and 90 s end to end) and size (a quarter of the lower `memory_limit`, below the measured request-body limit), save the cursor and return. Every chunk is repeatable: upserts into keyed temp tables, a per-table applied-chunk number for tables without a key, file writes by offset.
 - **Fencing:** taking over a job increments a lease generation; cursor updates are conditional on it, and every exchange request carries it. The receiving site refuses lower generations.
 - **Drivers:** the open screen; background (`fastcgi_finish_request()`/`litespeed_finish_request()` where available, otherwise a signed self-request through the exchange route); WP-Cron, scheduled only while a job exists, plus a lapsed-job check on the plugin's admin screens and every exchange request; WP-CLI.
-- **Abandoned jobs** are cleaned up on the receiving site after 24 hours of inactivity.
+- **Abandoned jobs** are cleaned up on the receiving site after 24 hours of inactivity, except jobs waiting for the person.
 - **Version skew:** protocol version in every envelope; this plugin's automatic updates are held while a job holds the site lock.
 
 ## Reasons

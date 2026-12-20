@@ -23,19 +23,21 @@ How are files compared, sent and put in place safely and quickly?
 
 Option 3.
 
-- Manifests in a table, walked with a saved sorted-name cursor; hashes only where sizes match, cached by path, size and modified time.
+- Manifests on both sides in a table, walked with a saved sorted-name cursor. Ignore rules apply on both sides: a path ignored on either side is never sent, replaced or deleted.
+- A file's check is SHA-256 over the SHA-256 of each 1 MiB block, computed only where sizes match, cached by path, size and modified time; the sender computes it as it reads and the receiver as it writes. The sender re-checks size and modified time after the last range.
 - Compare with keys folded to the receiving filesystem's behaviour (probed in Check); never delete a path that folds to an incoming one.
-- Ranges hashed and checked; compressed types not deflated.
+- Compressed types not deflated.
 - Final permissions (the replaced file's, or `FS_CHMOD_FILE`/`FS_CHMOD_DIR`) set before moving into place.
-- Staging on the same device as each part (checked by `stat()`), outside the web root where possible; inside `wp-content` otherwise, with runnable files suffixed `.hsmbak` until moved.
-- Themes, plugins and must-use plugins: complete new folder built in staging, swapped with two renames, OPcache invalidated.
+- Staging on the same device as each part (checked by `stat()`), outside the web root where possible, otherwise inside `wp-content` with T7.1's protections; incoming `.htaccess` files staged under a temporary name.
+- Themes, plugins and must-use plugins: the new folder built in staging from transferred files, the receiving folder's unchanged files and its ignored paths (`.git/`, `node_modules/`, caches, carried over untouched); swapped with two renames inside the commit's maintenance window; OPcache invalidated.
+- This plugin's folder, its must-use plugin and its storage folder are never touched, on either site.
 - Media and other files: journalled moves.
 - Links followed only within the same part; media never accepts PHP-runnable or server-configuration files; starting ignore rules leave out host drop-ins and host must-use plugins.
 
 ## Reasons
 
 - Only changed files are hashed or sent.
-- No request sees a half-updated plugin; removed files really go.
+- No new request sees a half-updated plugin (a request already running at the rename may still load new files); removed files really go; a developer's `.git/` and build folders survive.
 - Nothing becomes unreadable or runnable by accident.
 
 ## Trade-offs

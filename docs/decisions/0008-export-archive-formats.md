@@ -23,7 +23,7 @@ What formats does an export use, and how is a large one written in chunks?
 Option 3.
 
 - **ZIP:** `database.sql` (uncompressed) and `wp-content/` at the root, chosen extras, `honeill-site-migration.json`. Large files stored; others deflated in per-request segments ended with a full flush, the last block marked final only at the end. Local headers patched in place, no data descriptors. ZIP64 over 4 GB. Resume truncates to the last committed offset. Never encrypted.
-- **`.hsm`:** libsodium secretstream chunks; key from the password with Argon2id (moderate limits, in the header); the derived key kept between requests only encrypted with the salts-derived key, deleted at the end.
+- **`.hsm`:** libsodium secretstream chunks; key from the password with Argon2id (interactive limits, 64 MiB, in the header); the derived key kept between requests only encrypted with the salts-derived key, deleted at the end.
 - **SQL:** `.sql` or `.sql.gz` (gzip members per segment).
 
 ## Reasons

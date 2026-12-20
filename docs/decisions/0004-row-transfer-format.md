@@ -23,12 +23,12 @@ In what form do rows travel and how are they written?
 
 Option 3.
 
-- Read with `character_set_results = binary`, so values are the stored bytes; declared charsets travel with the definition.
+- Read and written on the plugin's own `mysqli` connection made from the `DB_*` constants, with `SET NAMES binary` and a strict `sql_mode`, so values are the stored bytes both ways and WordPress's connection is untouched; declared charsets travel with the definition. Spike: byte round trips for `latin1` tables holding UTF-8 and for MySQL `JSON` columns.
 - One JSON array per row; values that aren't valid UTF-8 as `{"b64": "…"}`.
 - Generated columns left out; `BIT` and floating-point types read as exact text or binary.
-- Written with prepared statements on `$wpdb->dbh` (`mysqli`) as `INSERT … ON DUPLICATE KEY UPDATE`; tables without a unique key de-duplicated by an applied-chunk number in the same transaction.
-- Each chunk carries a row count and a hash of its bytes, checked before it is acknowledged.
-- Values above the chunk's size budget go in pieces and are appended with `CONCAT`.
+- Written with prepared statements as `INSERT … ON DUPLICATE KEY UPDATE`; an affected-rows count of 2 outside a retry means a unique-key collision and stops the job naming the row. Tables without a unique key record the applied row offset in the same transaction.
+- Each chunk carries a row count, checked before it is acknowledged (Poly1305 already proves the bytes).
+- Values above the chunk's size budget go in pieces, appended with `… WHERE pk = ? AND LENGTH(col) = :offset` so a repeated piece does nothing.
 
 ## Reasons
 
@@ -38,7 +38,7 @@ Option 3.
 
 ## Trade-offs
 
-- Bypassing `$wpdb->query()` means the plugin handles its own errors and logging for these writes.
+- A second database connection per request, and its own error handling and logging.
 - JSON is larger than binary before compression.
 
 ## Implications

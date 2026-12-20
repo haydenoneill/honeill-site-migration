@@ -20,14 +20,14 @@ How does the plugin know who changed what, and how are clashes resolved without 
 
 ## Decision
 
-Option 3. Both sites store the baseline for each connection after every successful job. A merge classifies each row and file: unchanged; changed on one side (taken from it); changed on both (conflict, asked); new on both with the same key (clash); deleted on one side (deleted, or a conflict if the other side changed it). With no baseline, differences are conflicts unless a modified date settles them.
+Option 3. Both sites store the baseline for each connection. Each site hashes rows with its own address and path forms swapped for a placeholder, so the same content has the same hash on both sites. A row's baseline moves on only when both sites hold the same content for it at the end of a job. A merge classifies each row and file: unchanged; changed on one side (taken from it); changed on both (conflict, asked); new on both with the same key (clash); deleted on one side (deleted, or a conflict if the other side changed it). With no baseline, every difference is a conflict; for posts and comments "the newer one" can be chosen for all at once.
 
 Two registries make it safe:
 
 - **Identity:** how to recognise "the same row" per table: a natural unique key where one exists (`option_name`, `user_login`, term slug plus taxonomy), otherwise the primary key.
 - **References:** every place an ID is used: ID columns, known meta keys, ACF fields by their field type, WooCommerce data, and content (block attributes, `wp-image-N`, gallery shortcodes, `?p=N`).
 
-Clashing posts, terms, comments, users and attachments are given IDs above both sites' highest, and the reference registry rewrites every use. Tables not in the registry use their primary key, and their clashes are always conflicts, never renumbered.
+Media files added on both sites at the same path are renamed, with their attachment data and addresses updated. Clashing posts, terms, comments, users and attachments are given IDs above both sites' highest, and the reference registry rewrites every use. Tables not in the registry use their primary key, and their clashes are always conflicts, never renumbered.
 
 ## Reasons
 

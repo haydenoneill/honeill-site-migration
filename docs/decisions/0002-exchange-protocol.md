@@ -23,11 +23,12 @@ What does a message between the sites look like, what credential signs it, and h
 
 Option 3.
 
-- **Credential:** a single-use pairing code (30 minutes) shown on one site and entered on the other creates one secret per connection. Subkeys by HKDF: signing, `req` encryption, `resp` encryption, and a separate site-local subkey for self-requests. What a connection may do (accept pushes, serve pulls) is set per connection on the site it would affect, off by default.
+- **Pairing:** a single-use code (30 minutes) holding the issuing site's canonical address and at least 128 random bits, shown on one site and entered on the other, which makes the request. The two sites do an X25519 key exchange (`sodium_crypto_kx`), authenticated with a key derived from the code (this is the pairing request's signature, T3.1). The connection secret is HKDF(key-exchange secret, code, transcript) and is never sent, so a recorded exchange plus a later-leaked code reveals nothing. Pairing attempts are rate-limited; both screens show the peer's verified address and a short fingerprint before any permission can be turned on.
+- **Credential:** one secret per connection. Subkeys by HKDF: signing, `req` encryption and `resp` encryption from the connection secret; the self-request subkey from a separate random site secret, stored encrypted as T1.3 describes. What a connection may do (accept pushes, serve pulls) is set per connection on the site it would affect, off by default.
 - **Route:** `POST /wp-json/honeill-site-migration/v1/exchange` (and `?rest_route=`).
 - **Signed headers:** protocol version, connection ID, direction, receiving site's address, timestamp, replay nonce (128-bit, stored), job ID, lease generation, operation, part; HMAC-SHA-256 over them, the route and the body hash.
-- **Body:** deflate (skipped for compressed types), then XChaCha20-Poly1305 with a fresh random 192-bit AEAD nonce per message under the direction's subkey, associated data = the signed header string. Sent as base64 in an `application/json` body; `multipart/form-data` fallback found at the handshake.
-- **Checks in order:** size, version, timestamp, signature, nonce (unique-key insert), lease generation, switches, decrypt.
+- **Body:** deflate (skipped for compressed types), then XChaCha20-Poly1305 with a fresh random 192-bit AEAD nonce per message under the direction's subkey, associated data = the signed header string (for responses, also the request's replay nonce and operation, so an old response can't be replayed, T2.3). Sent as base64 in an `application/json` body; `multipart/form-data` fallback found at the handshake.
+- **Checks in order:** size, version, timestamp, signature, replay nonce (unique-key insert), lease generation, connection permission and switches, decrypt.
 - **Size:** the handshake probes the largest body each way; `413` shrinks and retries.
 - **Client:** WordPress's HTTP API, no redirects on exchange POSTs, up to three file requests at once.
 
@@ -47,7 +48,7 @@ Option 3.
 
 ## Implications
 
-- **Security:** T1, T2, T3, T10, with the amendments to T1.2, T1.4, T2.6 and T3.
+- **Security:** T1, T2, T3, T10, with amendments A1–A5 and A15 (T1.1, T1.2, T1.4, T1.5, T2.1, T2.3, T2.4, T2.6, T3).
 - **Performance:** compression cuts SQL and text several times; encryption costs little next to the network.
 - **Operations:** one firewall rule; the handshake names host limits.
 

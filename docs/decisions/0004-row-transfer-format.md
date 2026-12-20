@@ -23,7 +23,9 @@ In what form do rows travel and how are they written?
 
 Option 3.
 
-- Read and written on the plugin's own `mysqli` connection made from the `DB_*` constants, with `SET NAMES binary` and a strict `sql_mode`, so values are the stored bytes both ways and WordPress's connection is untouched; declared charsets travel with the definition. Spike: byte round trips for `latin1` tables holding UTF-8 and for MySQL `JSON` columns.
+- Read and written on the plugin's own connection, made with WordPress's own connection code (`new wpdb(…)` from the `DB_*` constants, `p:` stripped), then `SET NAMES binary` and the explicit `sql_mode` `STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,NO_AUTO_VALUE_ON_ZERO` (shared with the installer). Values are the stored bytes both ways and WordPress's connection is untouched; declared charsets travel with the definition. Opened only in requests that move rows or commit, closed at the end of the chunk. Spike: byte round trips for `latin1` tables holding UTF-8.
+- MySQL `JSON` columns are written with `CONVERT(? USING utf8mb4)` and compared as JSON (MySQL refuses binary-charset values for them and normalises them).
+- Keyset cursors are compared in the key column's own collation, so the comparison matches `ORDER BY` and uses the index.
 - One JSON array per row; values that aren't valid UTF-8 as `{"b64": "…"}`.
 - Generated columns left out; `BIT` and floating-point types read as exact text or binary.
 - Written with prepared statements as `INSERT … ON DUPLICATE KEY UPDATE`; an affected-rows count of 2 outside a retry means a unique-key collision and stops the job naming the row. Tables without a unique key record the applied row offset in the same transaction.

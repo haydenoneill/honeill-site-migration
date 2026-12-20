@@ -23,10 +23,10 @@ How are incoming tables written, swapped in safely on a busy site, and backed up
 Option 3.
 
 - Temp tables `hsmt{job}_…` and backups `hsmb{job}_…`, never starting with the site's prefix and excluded from every table list; foreign-key constraint names a job suffix (earlier suffixes stripped); tables referencing a swapped table join the job.
-- The receiving site runs the commit in one request under maintenance (ADR 0011): it records the intended renames, sets `lock_wait_timeout = 2` (MariaDB: `WAIT 2`), and runs one `RENAME`, live tables to backup first, then temp to live. On a lock time-out it retries up to 5 times with back-off, then reports "tables busy" with nothing changed.
+- The receiving site runs the commit from its journal under maintenance (ADR 0011): it records the intended renames, sets `lock_wait_timeout = 2` (MariaDB: `WAIT 2`), and runs one `RENAME`, live tables to backup first, then temp to live, in up to 5 tries with back-off, then reports "tables busy" with nothing changed. The same time-out applies to the `ALTER` that reserves ID blocks (ADR 0010).
 - `wp_cache_flush()` straight after, in the same request.
 - Drift since Plan is checked first (ADR 0011).
-- `AUTO_INCREMENT` after an overwrite is the larger of the incoming `MAX(pk) + 1` and the receiving table's current value, so order numbers never go backwards.
+- Temp tables are InnoDB whatever the source engine. For every swapped table, `AUTO_INCREMENT` is set during the commit to the larger of the temp table's and the live table's counters, so order numbers never go backwards or reuse an ID.
 - Old tables are the backup; rollback is the reverse rename. Retention: at most 2 backups per site, each up to 7 days (proposed R6 amendment).
 
 ## Reasons

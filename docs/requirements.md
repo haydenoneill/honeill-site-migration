@@ -1,6 +1,6 @@
 # Honeill Site Migration: requirements
 
-- **Stage:** Requirements (signed off by Hayden, 2026-12-20; amendments RA1–RA6 below proposed after the independent reviews, awaiting sign-off) · **Last updated:** 2026-12-20
+- **Stage:** Requirements (signed off by Hayden, 2026-12-20; amendments RA1–RA7 below proposed after the independent reviews, awaiting sign-off) · **Last updated:** 2026-12-20
 
 ## Problem
 
@@ -238,8 +238,10 @@ For when both sites have changed since they were last in step: a client has edit
 - **RA2 (R6) Backups don't pile up.** At most 2 backups are kept per site (a setting from 1 to 5), each for up to 7 days, whichever limit is reached first, replacing "until the next migration succeeds or 7 days, whichever is later".
 - **RA3 (M3–M5, M10) Code is replaced whole.** When a theme, plugin or must-use plugin is migrated, its folder on the receiving site is replaced as a whole: files the sending site no longer has are removed from that folder, so no old code is left behind. Anything ignored on either site (such as `.git/` and `node_modules/`) is kept as it is. M10 still governs files outside those folders.
 - **RA4 (M8c) Host-specific files left out by default.** The starting ignore rules also leave out host drop-ins (`object-cache.php`, `advanced-cache.php`, `db.php`), known hosts' must-use plugins, `.user.ini`, `php.ini` and `wordfence-waf.php`, each listed on the plan with a way to include it.
-- **RA5 (C1, C5, C6) Connecting with a pairing code.** A site shows a pairing code that works once and expires after 30 minutes; entering it on the other site connects the two. Each site lists its connections and can remove or re-pair each one on its own; for each connection it chooses whether to accept pushes from it and whether to serve pulls to it (both off at first).
+- **RA5 (C1, C5, C6, W1d, Security, risks) Connecting with a pairing code.** A site shows a pairing code that works once and expires after 30 minutes; entering it on the other site connects the two (replacing "the other site's address and connection key" in C1). Each site lists its connections and can remove or re-pair each one on its own (replacing "copied, regenerated" in C5); for each connection it chooses whether to accept pushes from it and whether to serve pulls to it, both off at first (replacing "turned off per site"). Elsewhere "connection key" becomes "connection secret" (C6, W1d, the security requirement and the risk table), and "per-site push/pull switches" becomes "per-connection accept and serve".
 - **RA6 (Compatibility) The `sodium` PHP extension is required.** It is standard in PHP and on SiteGround; a host without it is told what to ask for.
+
+- **RA7 (S2) Backups for every write.** "Before a pull or import overwrites anything" becomes "before a push, pull, merge or import overwrites anything".
 
 ## Open questions
 

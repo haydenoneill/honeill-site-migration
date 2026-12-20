@@ -26,7 +26,7 @@ Option 3.
 - Random names for the installer and the archive; password strength enforced at export (or a generated passphrase).
 - Checks `sodium` first, with what to ask the host for.
 - Writes `wp-config.php` with the new database details and fresh salts.
-- `mysqli` with WordPress's `sql_mode` clean-up.
+- `mysqli` with the same explicit `sql_mode` as the plugin's own connection (ADR 0004).
 - Secrets between chunks in a `0600` file encrypted with a key held only in the browser's cookie.
 - Runs in chunks from the browser; deletes itself, the archive and its files, and checks.
 

@@ -23,12 +23,13 @@ How is a long migration split up, where is its state kept, and what keeps it mov
 
 Option 4.
 
-- **State in tables:** `jobs`, `job_steps` (cursors), `manifest`, `journal`, `id_map`. Nothing large is rewritten per chunk; comparisons are SQL joins.
-- **Chunks** work from a saved cursor within a budget of time (5 → 20 s, capped by both sites' limits and 90 s end to end) and size (a quarter of the lower `memory_limit`, below the measured request-body limit), save the cursor and return. Every chunk is repeatable: upserts into keyed temp tables, a per-table applied-chunk number for tables without a key, file writes by offset.
+- **State in tables:** `jobs`, `job_steps` (cursors), `manifest`, `journal`, `id_map`, `baselines`, `hashes`, `nonces`, `signin`, `pairing`. Nothing large is rewritten per chunk; comparisons are SQL joins.
+- **Chunks** work from a saved cursor within a budget of time (5 → 20 s, capped at a third of the lower `max_execution_time` and 90 s end to end) and size (a quarter of the lower `memory_limit`, below the measured request-body limit), save the cursor and return. Every chunk is repeatable: upserts into keyed temp tables, an applied row offset stored in the same transaction for tables without a key (temp tables are always InnoDB), file writes by offset.
 - **Fencing:** taking over a job increments a lease generation; cursor updates are conditional on it, and every exchange request carries it. The receiving site refuses lower generations.
 - **Drivers:** the open screen; background (`fastcgi_finish_request()`/`litespeed_finish_request()` where available, otherwise a signed self-request through the exchange route); WP-Cron, scheduled only while a job exists, plus a lapsed-job check on the plugin's admin screens and every exchange request; WP-CLI.
 - **Abandoned jobs** are cleaned up on the receiving site after 24 hours of inactivity, except jobs waiting for the person.
-- **Version skew:** protocol version in every envelope; this plugin's automatic updates are held while a job holds the site lock.
+- **One job per site:** a site serves or receives one job at a time; the job row with a live lease is the lock.
+- **Version skew:** protocol version in every envelope; automatic updates of WordPress, plugins and themes are held only while chunks or the commit run, and a version change since Plan makes the job plan again.
 
 ## Reasons
 

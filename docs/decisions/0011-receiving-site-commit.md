@@ -32,7 +32,7 @@ Option 4.
   5. counters set on every swapped table, and a stop if a live row sits in a reserved ID block;
   6. the `RENAME` (2-second lock time-out, up to 5 tries);
   7. code folders swapped, media replacements moved;
-  8. object cache flushed, OPcache invalidated;
+  8. object cache flushed, OPcache invalidated, page caches purged (see Amendments);
   9. `.maintenance` removed.
 - **Afterwards:** backup tables are scanned for rows newer than the last drift check, and new live tables for keys that weren't in the incoming or merged data; anything found is reported. After flushes the object cache again.
 - **Recovery:** the must-use plugin checks the journal on every request and finishes or reverses an interrupted commit; it is required for jobs that commit.
@@ -66,3 +66,7 @@ Option 4.
 ## Revisit when
 
 WordPress gains a supported way to hold writes without blocking reads.
+
+## Amendments
+
+- **2026-12-21, approved by Hayden:** step 8 also purges page caches (the host and CDN purges After uses). [Spike 02](../spikes/02-maintenance-commit.md) found SiteGround's page cache serving the old front page during maintenance, and nothing purged it until After. The decision itself is unchanged.

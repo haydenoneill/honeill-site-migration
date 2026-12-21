@@ -92,7 +92,7 @@ Export, import, find and replace on its own, merge and rollback use the subset t
   5. **Counters:** every swapped temp table, overwrite or merge, gets the larger of its own `AUTO_INCREMENT` and the live table's; if any live row now sits inside a reserved ID block, the commit stops ("renumber needed") and goes back to the drift pass.
   6. **Rename:** the database `RENAME` (live to backup first, then temp to live, in one statement), with `lock_wait_timeout = 2` (MariaDB `WAIT 2`), up to 5 tries.
   7. **Code and media:** the code folders swapped with two renames each; media replacements and M10 deletions moved by the journal.
-  8. **Caches:** object cache flushed; OPcache invalidated for replaced PHP files.
+  8. **Caches:** object cache flushed; OPcache invalidated for replaced PHP files; page caches purged through the same host and CDN purges After uses, so cached pages stop showing the old site straight away rather than only once After runs ([spike 02](spikes/02-maintenance-commit.md)).
   9. **Done:** `.maintenance` removed.
 - **The conductor during the commit:** it recognises WordPress's maintenance page from the receiving site of its own job and polls every 2–5 seconds, ignoring the page's `Retry-After: 600`; it never treats it as a host block.
 - **Media that is new** (paths that don't exist yet) is moved in before the commit through the journal, refusing to overwrite anything that appeared meanwhile, and removed again on cancel or failure.

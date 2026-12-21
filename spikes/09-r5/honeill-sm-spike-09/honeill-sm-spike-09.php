@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Honeill Site Migration spike 09 generator (throwaway)
  * Description: Fills this site with a tagged test load (about 1 GB of posts and 7 GB of media) for issue #9, and removes it again. Remove after use.
- * Version: 0.0.2
+ * Version: 0.2.0
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
  */
@@ -162,6 +162,9 @@ function honeill_sm_spike9_step_remove($budget)
     $done = !is_dir($dir) && !$wpdb->get_var($wpdb->prepare("SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 1", HONEILL_SM_SPIKE9_META));
     if ($done) {
         delete_option('honeill_sm_spike9_state');
+        delete_option('honeill_sm_p9_target');
+        // InnoDB keeps deleted rows' space until the tables are rebuilt (spike runbook).
+        $wpdb->query("OPTIMIZE TABLE {$wpdb->posts}, {$wpdb->postmeta}, {$wpdb->options}");
     }
     return $done;
 }
@@ -195,7 +198,10 @@ add_action('wp_ajax_honeill_sm_spike9', function () {
         wp_send_json_success(['done' => honeill_sm_spike9_step_posts($budget)] + get_option('honeill_sm_spike9_state'));
     }
     if ('remove' === $step) {
-        wp_send_json_success(['done' => honeill_sm_spike9_step_remove($budget)]);
+        $done = honeill_sm_spike9_step_remove($budget);
+        global $wpdb;
+        $mb = $done ? (int) $wpdb->get_var('SELECT ROUND(SUM(data_length + index_length) / 1048576) FROM information_schema.tables WHERE table_schema = DATABASE()') : null;
+        wp_send_json_success(['done' => $done, 'database_mb' => $mb]);
     }
     wp_send_json_error('unknown step', 400);
 });

@@ -96,10 +96,11 @@ Each control has an ID so the architecture, tests and issues can point at it.
 
 ### T6 Files
 
-- **T6.1** Every path, sent or received, is normalised and checked to be inside the part's own folder: no `..`, absolute paths, drive letters or null bytes. Links are followed only when their target stays inside the same part, never to `wp-config.php`. The receiving site refuses anything else and names it.
+- **T6.1** Every path, sent or received, is normalised and checked to be inside the part's own folder: no `..`, absolute paths, drive letters or null bytes. Links are followed only when their target stays inside the same part, never to `wp-config.php`, except linked code folders (T6.5). The receiving site refuses anything else and names it.
 - **T6.2** This plugin's folder, its must-use plugin and its storage folder are never read for transfer, replaced or deleted, on either site (M4). `wp-config.php` follows T4.3.
 - **T6.3** Media never accepts, in either direction, a name with a PHP-runnable extension anywhere in it, in any case (`.php`, `.php3`–`.php8`, `.phtml`, `.pht`, `.phps`, `.phar`, `.shtml`), or server configuration files (`.htaccess`, `.user.ini`, `php.ini`, `web.config`). The receiving site's protective `.htaccess` files in uploads are kept. Incoming `.htaccess` files elsewhere are staged under a temporary name. Themes, plugins and must-use plugins are code by nature, so sending them means trusting the sending site's administrator; the confirmation says so.
 - **T6.4** Archives (E1–E4) are checked before extracting: every entry passes T6.1 (no "zip slip"), with limits on entry count, total size and compression ratio. Totals are checked against the free disk space first (S6).
+- **T6.5** A theme, plugin or must-use plugin folder that is itself a link is read from its target only when sending or exporting, and only if the target is a readable folder holding a real theme or plugin header and is not, and does not contain, the WordPress root, `wp-config.php` or this plugin's storage; links inside it are held to T6.1 from the target. It is listed on the plan as a followed link. On the receiving site such a folder is never swapped, renamed, deleted or written through.
 
 ### T7 What the plugin leaves behind
 
@@ -218,3 +219,7 @@ Pairing codes and a secret per connection with a code-authenticated key exchange
 ## Open questions
 
 None.
+
+## Amendments (21 December 2026, approved by Hayden)
+
+10. Linked code folders (T6.5): followed from their target when sending or exporting, after checks; never swapped or written through when receiving. Found by [spike 06](spikes/06-zip64-into-local.md).

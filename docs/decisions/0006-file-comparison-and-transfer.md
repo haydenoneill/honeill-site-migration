@@ -58,3 +58,7 @@ Option 3.
 ## Revisit when
 
 Shared hosts commonly offer rsync.
+
+## Amendments
+
+- **2026-12-21, approved by Hayden:** linked code folders. [Spike 06](../spikes/06-zip64-into-local.md) found that a theme linked to its Git checkout (Hayden's own Local setup) was skipped by "links followed only within the same part", so an export or push from such a site left the theme out, and a pull into it would have swapped the link for a plain folder. Now, when sending or exporting, a theme, plugin or must-use plugin folder that is itself a link is read from its target (after checks that it is a real theme or plugin and isn't the WordPress root, `wp-config.php` or the plugin's storage), with ignore rules applied. When receiving, such a folder is never swapped or written through: it is left alone and listed. Everything else about links is unchanged.

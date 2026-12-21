@@ -242,6 +242,10 @@ For when both sites have changed since they were last in step: a client has edit
 16. The `sodium` PHP extension is required.
 17. A backup is taken before every kind of overwrite: push, pull, merge or import (S2).
 
+## Decisions (21 December 2026, from the spikes)
+
+18. A theme, plugin or must-use plugin folder that is a link (a development setup linked to a Git checkout) is sent and exported from its target, and is left alone, never replaced, on a receiving site (M10, T6.5).
+
 ## Open questions
 
 None.

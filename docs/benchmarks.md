@@ -4,7 +4,7 @@ Performance results for R5 ("a full pull of a large site takes under half of WP 
 
 ## The test site (R5)
 
-Size agreed with Hayden: **about 8 GB**, split as about 1 GB of database and 7 GB of media, like his largest real sites. It was generated on SiteGround staging (MySQL 8.4, PHP 8.4 under Apache) and removed again afterwards.
+Size agreed with Hayden: **about 8 GB**, split as about 1 GB of database and 7 GB of media, like his largest real sites. It was generated on SiteGround staging (MySQL 8.4, PHP 8.4 under Apache) and removed again afterwards. Deleting the rows didn't give the space back: InnoDB kept it, so the staging database stood at about 1,351 MB against SiteGround's 1,000 MB limit until Hayden ran `OPTIMIZE TABLE` on the posts and postmeta tables on 21 December 2026, after SiteGround's warning. The space was reclaimed then. Future runs follow the clean-up in the [spike runbook](spikes/README.md).
 
 | | |
 |---|---|

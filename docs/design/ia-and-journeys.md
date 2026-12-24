@@ -5,8 +5,10 @@ Draft for the design stage (lifecycle stage 5). IDs are from [requirements](../r
 ## Where it lives
 
 - **Single site:** a submenu under **Tools**, labelled **Honeill Site Migration**, with the same page title and heading (plugin standard, item 23). It's an occasional tool, so a top-level menu would be clutter (decided by Hayden, 24 Dec). The Plugins screen row has a **Settings** link to it (plugin standard, item 20).
-- **Admin bar shortcut:** a **Site Migration** item in the admin (top) bar for users with `manage_options` (super admins on multisite, pointing at Network Admin). While a job runs it shows the job and its progress ("Pull from Live: 42%") and links to it.
-- **Multisite:** **Network Admin → Settings → Honeill Site Migration** only. No subsite admin screen is registered, because only super admins may use it (T8.1) and a subsite job can touch network tables. All four B12 cases start here, with the subsite chosen on the screen.
+- **Admin bar shortcut:** a **Site Migration** item in the admin (top) bar for users with the plugin's capability (below; on multisite it points at Network Admin). While a job runs it shows the job and its progress ("Pull from Live: 42%") and links to it.
+- **Multisite:** **Network Admin → Settings → Honeill Site Migration** only. No subsite admin screen is registered, because only super admins may use it (T8.1) and a subsite job can touch network tables. All four B12 cases start here, with the subsite chosen on the screen. The plugin must be network-activated; activated on a single subsite it refuses to run and shows a notice saying so.
+- **Who can use it:** `manage_options` on a single site, `manage_network_options` on multisite. The same check guards every screen, request, progress poll, admin-bar item, notice and download (T8.1).
+- **Protection on every screen:** every action that changes anything is a POST with its own nonce and the capability check; nothing changes on a GET link. Every action's row (method, nonce action, capability, confirmation, security event) is in the "Actions and protection" table in [connect-migrate-progress.md](connect-migrate-progress.md). Row actions (Re-pair, Remove, Delete export, Delete profile, Clear log, Roll back) open a confirmation page first (T8.2). Plugin screens send `Referrer-Policy: same-origin` and keep WordPress admin's `X-Frame-Options: SAMEORIGIN`. Anything that comes from the other site (names, versions, table and file names, errors) is format-checked and escaped, with hidden bidi, zero-width and control characters shown visibly.
 - **One page, one tab bar.** Every tab is a URL (`&tab=…`), so the browser's Back button works, it can be bookmarked and Help links can point at it. Running jobs have their own URL (`&job=…`), so a closed tab can be reopened onto the same progress (R3).
 
 ### Tab bar, in order
@@ -24,7 +26,7 @@ Draft for the design stage (lifecycle stage 5). IDs are from [requirements](../r
 | 9 | **Diagnostics** | The shared logger tab, unchanged (plugin standard); job pages link to their entries |
 | 10 | **Help** | The standard sections, in the standard order |
 
-While a job runs, a notice shows on every admin screen of **both** sites, to users with `manage_options` only (super admins on multisite): "A pull from Live is running: Database, 1.2 of 3.4 GB. View" (decided by Hayden, 24 Dec; T8.1). Only one job can run per site (T12.1), so starting a second job is refused with that notice.
+While a job runs, a notice shows on every admin screen of **both** sites, to users with the plugin's capability only: "A pull from Live is running: Database, 1.2 of 3.4 GB. View" (decided by Hayden, 24 Dec; T8.1). Only one job can run per site (T12.1), so starting a second job is refused with that notice.
 
 Shared conventions on every screen: a disabled control has its reason as the text right after it, linked with `aria-describedby`; errors read **What happened** then **What to do**, with a link to the log entry on Diagnostics; Help links read "Help: <section name>"; no modals.
 
@@ -39,7 +41,7 @@ Shared conventions on every screen: a disabled control has its reason as the tex
 | B9–B11 | Export |
 | B12 | Network Admin page: a subsite picker on Migrate, Export and Import |
 | B13, W2 | WP-CLI (no screen); commands listed under Help → For developers |
-| C1, C3, C4, C5, C6 | Connections (states, fingerprint check, permissions, re-pair) |
+| C1, C3, C4, C5, C6 | Connections (states, check-string confirmation, permissions, re-pair) |
 | C2 | Migrate (direction) |
 | C7, C7a, C7b | Settings (switches, with locked ones showing where they're set in code); a blocked part is greyed out on Migrate, Export and Import with the reason |
 | M0–M10 | Migrate parts panel: per part a scope (Everything / Chosen / Leave out) plus "Only what changed"; M10 "Remove files on the receiving site that the sending site doesn't have" per part; the Plan review (M8d, M9, M10 lists); M8a, M8c defaults on Settings and per connection |
@@ -49,7 +51,7 @@ Shared conventions on every screen: a disabled control has its reason as the tex
 | E1–E3 | Export, Import |
 | E4, E4a | Export (installer option, encrypted `.hsm` only, password); the installer itself is a standalone page outside WordPress |
 | S1 | Progress: the Drift wait ("Commit anyway" / "Cancel") and the commit status |
-| S2, S3 | Confirm (one backup choice, including "No backup (can't be rolled back)"); History on the receiving site (Roll back) |
+| S2, S3 | Confirm (one backup choice; "No backup (can't be rolled back)" only for pulls and imports that overwrite, started on the receiving site (never merges, pushes or find and replace), never a default, with an extra tick on production); the receiving site enforces its own minimum backup for incoming pushes and merges; History on the receiving site (Roll back to any kept backup; the clean point from before the first incoming push or merge is kept until it expires, and a push that would remove the only clean point waits for an administrator there) |
 | S4 | Settings ("What this site keeps"; the admin email is always kept); the Plan shows kept rows and any ID changes |
 | S5 | Progress, at the end of a pull (sign-in hand-over, T14) |
 | S6, S7 | Check and Confirm steps on Migrate, Import and Find and replace |
@@ -60,6 +62,7 @@ Shared conventions on every screen: a disabled control has its reason as the tex
 | P2 | Every error panel; Help → Troubleshooting |
 | P3 | History → job → its log entries on Diagnostics |
 | P4 | History |
+| Security events (T4.5, T8.2) | History → **Security** view; the canonical list of events is in [export-import-and-other-screens.md §6](export-import-and-other-screens.md). Can't be cleared, kept at least 365 days whatever the retention setting, and each event is emailed to the alert address set before the change |
 | P5 | Settings (alert address); option on Confirm ("Email me when it ends", sent to the person who started the job) |
 | W3 | Migrate parts panel ("After it finishes"); defaults on Settings |
 | W5 | Help → For developers |
@@ -84,24 +87,25 @@ The terms used: **here** is the site the person is signed in to; **Live**, **Sta
 
 The code is always shown on the site that can be reached, and typed into the site that can reach it.
 
-1. **On Live** (reachable from anywhere): Connections → **Show a pairing code**. The screen shows the code, the clock time it expires ("Expires at 14:32", 30 minutes), and "Enter this on the other site. It works once."
-2. **On Local:** Connections → **Enter a pairing code**. Paste the code. If the other site is behind basic auth (password-protected staging, C4), tick "The other site needs a username and password" and enter them.
-3. Local does a GET discovery. If the address redirects, the screen shows where it ends up and asks to confirm it (C1).
-4. Local shows Live's **verified address** and a **short fingerprint** at once. On Live, the new connection is listed as **Not yet checked**; the person presses **Check now** on the code screen to see Local's address and the same fingerprint. Fingerprints are shown as spaced groups, with the full text visually hidden for screen readers.
-5. The person compares the fingerprints and presses **The fingerprints match** on **each** site. Until then the connection stays Not yet checked and its permission checkboxes are disabled, with the reason after them (T1.1).
+1. **On Live** (reachable from anywhere): Connections → **Show a pairing code**. The screen shows the code, the clock time it expires ("Expires at 14:32", 30 minutes), and "Enter this on the other site. It works once." The page is sent with `Cache-Control: no-store`, so Back can't show the code again, and the code is never put in a URL.
+2. **On Local:** Connections → **Enter a pairing code**. Paste the code. If the other site is behind basic auth (password-protected staging, C4), tick "The other site needs a username and password" and enter them (`autocomplete="off"` on the username, `new-password` on the password, so the browser can't fill in this site's own login). Codes for a non-local `http://` address are refused.
+3. Local does a GET discovery. Redirects are followed one hop at a time, each confirmed; a redirect to another domain gets a strong warning; the username and password only ever go to the original host; private or reserved addresses are refused unless the address is a local development one (C1, T10).
+4. Local shows Live's **verified address** and the **check string** at once. On Live, the new connection is listed as **Not yet checked**; the person presses **Check now** on the code screen to see Local's address and the same check string. Live can't reach Local, so Live labels it "Address the other site gives (can't be checked from here)". Internationalised addresses are shown as punycode with a warning, and the registrable domain is highlighted. The site that showed the code committed to its key before seeing Local's, so both sites show the same 80-bit **check string** in four groups of four ("K7Q2 9MXD RT4P 2W8C"), with the full text visually hidden for screen readers; someone in the middle gets one guess per pairing attempt, and attempts are rate-limited (T3.4).
+5. On **each** site, the person confirms by typing the whole check string shown on the other site (a one-click button would be clicked without comparing). Until then the connection stays Not yet checked and its permission checkboxes are disabled, with the reason after them (T1.1).
 6. Name the connection on each site ("Live", "Local").
 7. **Permissions, on each site separately:** "Accept pushes from this site" and "Serve pulls to this site", both unticked (T4.1). Merge baselines are on by default for the connection (Connections → Edit, ADR 0007). On Live, the person ticks "Serve pulls". Live can't reach Local, so "Accept pushes from Local" can still be ticked on Local, but Live will never be able to start a push to Local: Live's Migrate tab shows "Push to Local: not available. Local can't be reached from here; pull from Live on Local instead" (C3).
 
 **When it goes wrong:**
-- **Code expired or already used:** "This code has expired (codes last 30 minutes and work once). Show a new one on the other site."
-- **Can't reach the other site:** shows the address tried and what came back (DNS, timeout, TLS or HTTP status), plus "If this site is on your computer and the other isn't, show the code here and enter it on the other site instead" (C3).
+- **Code expired:** "This code has expired (codes last 30 minutes). Show a new one on the other site."
+- **Code already used:** "This code has already been used, possibly by someone else. On the other site, remove any connection you don't recognise that shows Not yet checked, then show a new code."
+- **Can't reach the other site:** shows the address tried and what kind of failure it was (DNS, timeout, TLS, or the HTTP status class; never the response body), plus "If this site is on your computer and the other isn't, show the code here and enter it on the other site instead" (C3).
 - **401 from basic auth:** "The other site asked for a username and password", and the person can enter them.
 - **Too many attempts:** "Pairing is paused on the other site for N minutes after too many wrong codes" (T3.4).
-- **Fingerprints differ:** "Stop. Don't turn on any permissions. Remove this connection on both sites and pair again", with a link to Help on why (something in between may be listening).
+- **Check strings differ:** "Stop. Don't turn on any permissions. Remove this connection on both sites and pair again", with a link to Help on why (something in between may be listening).
 - **Clocks too far apart:** "This site's clock and Live's differ by 9 minutes. Fix the server time on one of them, then try again" (T2.2).
-- **Certificate not trusted** (a local address): the pairing fails with the certificate error; Settings can turn certificate checks off for local addresses only, with a warning (T2.5).
+- **Certificate not trusted** (a local address): the pairing fails with the certificate error. For a local address only, that connection can be set to skip certificate checks, with a warning; the Connections list then shows **Certificate not checked** for it (T2.5). Recorded as a security event.
 - **Later, salts changed:** the connection shows **Salts changed: re-pair needed** and can't be used until re-paired (T1.3).
-- **Re-pair:** both permissions are suspended until the new fingerprint is confirmed on that site.
+- **Re-pair:** if the new verified address differs from the old one, it's a new connection with both permissions off. If it matches, Serve pulls comes back once the new check string is confirmed on that site, but Accept pushes always needs ticking again (recorded as a security event).
 
 ### 2. A normal pull from Live to Local, with defaults
 
@@ -119,11 +123,11 @@ On Local. Live has "Serve pulls to Local" ticked.
 
 ### 3. A push to Live (T8.3, T4.5)
 
-On Staging. Live has "Accept pushes from Staging" ticked.
+On Staging. Live has "Accept pushes from Staging" ticked. Turning that on for a production site needed the typed address, and was recorded and emailed as a security event.
 
 1. Migrate → **Push to**: Live. Choose parts.
 2. Check, then Plan.
-3. **Confirm:** "This will overwrite **https://www.example.com** (Live, **production**): the whole database, the theme "client-theme"." Then "Themes and plugins are code. Sending them means trusting the administrator of Staging" (T6.3). Type the address to confirm (T8.3). If Live has alerts on, the screen notes that Live's administrator will be emailed when it starts and ends (T4.5).
+3. **Confirm:** "This will overwrite **https://www.example.com** (Live, **production**): the whole database, the theme "client-theme"." Then "Themes and plugins are code. Sending them means trusting the administrator of Staging" (T6.3). Backup: Live enforces its own minimum backup for incoming pushes whatever Staging chose, so the confirmation says "Live keeps a backup of what's replaced" (S2). If the job came from a profile, every non-default risky option (removals, root files, `wp-config.php`, regex replacements, after-migration actions) is listed in its own block marked "From profile <name>". Type the address to confirm (T8.3). If Live has alerts on, the screen notes that Live's administrator will be emailed when it starts and ends (T4.5).
 4. Progress. Drift is checked on Live: if a client edited content since Plan, the push waits on Staging's screen with what changed, and Live stays fully open (S1).
 5. **Done:** "Pushed to Live." No sign-in hand-over is needed for a push. Live's History records it, naming the connection (T4.5). Rollback lives on the receiving site, so the result says "Roll back on Live → History".
 
@@ -137,7 +141,7 @@ On Staging. Live has "Accept pushes from Staging" ticked.
 2. The error panel: "**Cloudflare** on www.example.com blocked this push (a challenge from Bot Fight Mode or a WAF rule). Nothing on Live was changed."
 3. It offers two ways forward:
    - **"Push it as a pull instead"** (R7b), offered when Live can reach Staging and a pull already works. Live does the requests and the data comes back in responses. It is still a push for every permission, alert and confirmation: it needs Live's "Accept pushes" and Staging's "Serve pulls", and the typed address on Confirm.
-   - **"Let it through in Cloudflare"** (R7a): step-by-step instructions for a custom rule, placed first, that skips custom rules, managed rules and Super Bot Fight Mode for the exchange path when the request has the `x-hsm-ts` header ([spike 04](../spikes/04-requests-through-firewalls.md)). Shows the exact rule to paste and a **Try again** button. The rule takes a few seconds to apply. Every request on that path is still signature-checked before anything runs (T3.1).
+   - **"Let it through in Cloudflare"** (R7a): step-by-step instructions for a custom rule, placed first, that skips custom rules, managed rules and Super Bot Fight Mode for the exchange path. When the other site has a stable public IP, the rule is scoped to that IP and offered first; otherwise it matches the `x-hsm-ts` header ([spike 04](../spikes/04-requests-through-firewalls.md), decision 19). Both versions say to add a Cloudflare rate-limit rule on the path and to turn the skip rule off after the migration. Shows the exact rule to paste and a **Try again** button, which goes back through Confirm with a fresh nonce. The rule takes a few seconds to apply. Every request on that path is still signature-checked before anything runs (T3.1).
 4. Local to Live: R7b isn't offered, because Live can't reach Local (C3). Instead the panel offers the Cloudflare steps, or **Export** then **Import** on Live (R7).
 
 The plugin never tries to get round the block itself (R7).
@@ -169,10 +173,10 @@ On the receiving site.
 
 1. On Live: Export → Format: **Encrypted (.hsm)** → tick **"Include an installer for a server without WordPress"** (the installer is offered with encrypted exports only, T9.2). This needs an export password (strength enforced) or **Generate a passphrase** (T9.2). The screen says to keep the password somewhere safe because it can't be recovered.
 2. Download the archive and the installer. Both have random names (T9.1).
-3. Upload both to the new server's web folder and open the installer's address.
-4. The installer checks `sodium`, PHP, free disk space, the MySQL or MariaDB version and collation support (S6), and the archive's integrity (T9.7). Over plain HTTP it warns, and needs a tick to go on (T9.6).
-5. Enter the export password. Wrong attempts are slowed, then locked for 15 minutes after 5 (T9.3).
-6. Enter the database details and the new address. It refuses if WordPress or tables with that prefix already exist (T9.4).
+3. Upload both to the new server's web folder and open the installer's address. The installer sends `X-Frame-Options: DENY`, a CSP with `frame-ancestors 'none'` and `default-src 'self'`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, loads nothing external, and its session cookie is `HttpOnly`, `SameSite=Strict` (and `Secure` over HTTPS). It shows nothing about the server or the archive until the password is accepted.
+4. After the password (step 5), the installer checks `sodium`, PHP, free disk space, the MySQL or MariaDB version and collation support (S6), and the archive's integrity (T9.7). Over plain HTTP it warns, and needs a tick to go on (T9.6).
+5. Enter the export password first (`autocomplete="new-password"`). Wrong attempts are slowed, then locked for 15 minutes after 5 (T9.3).
+6. Enter the database details (the password field `autocomplete="new-password"`) and the new address. It refuses if WordPress or tables with that prefix already exist (T9.4).
 7. Progress, the same as an import.
 8. **Done:** it deletes itself, the archive and its temporary files, then checks they're gone. If any remain, it lists them in large text with how to remove them (T9.5, E4a). Then a link to log in.
 
@@ -201,7 +205,7 @@ On Staging, pulling Live's content edits while keeping Staging's build changes.
 
 On the site that was changed.
 
-1. History → the job → **Roll back**. This is only offered on the receiving site, for the last job into it, while its backup still exists (and not if that job ran with "No backup").
+1. History → the job → **Roll back**, which opens a confirmation page (POST with its own nonce). This is only offered on the receiving site, for any job into it whose backup is still kept (and not if that job ran with "No backup"); the clean point, from before the first incoming push or merge, is marked so a run of unwanted pushes can be undone in one step.
 2. Confirm: "This will put **https://site.local** back to how it was before the pull at 14:02. 37 rows have been written since then and will be lost" (S1). Typed if production.
 3. Progress (under the maintenance page for a few seconds), then Done.
 
@@ -211,14 +215,14 @@ On the site that was changed.
 
 1. Profiles → "Pull Live to Local" → **Run**.
 2. Check runs first. If something the profile names no longer exists: "The theme 'old-theme' in this profile no longer exists on Live. Edit the profile, or run without it" (W1c).
-3. Plan and **Confirm are never skipped**, including the typed address for production (W1a).
+3. Plan and **Confirm are never skipped**, including the typed address for production (W1a). Confirm lists every non-default risky option the profile sets (no backup, removals, root files, `wp-config.php`, regex replacements, after-migration actions) in its own block marked "From profile Pull Live to Local".
 4. Progress and Done, as usual.
 
 ### 12. WP-CLI equivalents (B13, W2, T8.4)
 
 Commands keep the plugin's slug (plugin standard). Every command obeys the switches (C7b) and asks for confirmation unless `--yes` is given.
 
-- Pair: `wp honeill-site-migration connection code` (show) / `wp honeill-site-migration connection add <code> --name=Live`. `add` prints the fingerprint and asks to confirm it matches before any permission can be set; `connection permissions` refuses until it is confirmed (T1.1).
+- Pair: `wp honeill-site-migration connection code` (show; the code only on the terminal, never logged) / `wp honeill-site-migration connection add <code> --name=Live`. `add` prints the check string and asks for the other site's check string to be typed in full before any permission can be set; `connection permissions` refuses until it is confirmed (T1.1).
 - Pull: `wp honeill-site-migration pull Live`
 - Push: `wp honeill-site-migration push Live` (`--as-pull` for R7b)
 - Export: `wp honeill-site-migration export --format=zip` / `--format=hsm [--installer]`
@@ -232,4 +236,6 @@ Commands keep the plugin's slug (plugin standard). Every command obeys the switc
 
 ## Open questions for Hayden
 
-None. Decided on 24 Dec 2026 and applied above: Tools menu plus an admin bar shortcut; media on a pull defaults to only changed files; retention as settings (exports 7 days, history 90); the running notice on both sites; Check now on the pairing screen; the random-suffix imports folder; "Email me when it ends" to the person who started the job; the Cloudflare rule is the path plus the `x-hsm-ts` header (requirements decision 19, R7a amended); WP-CLI merges with unanswered conflicts stop with a list, exit non-zero and point to `--conflicts=`; "Copy for support" masks connection addresses.
+None. Decided on 24 Dec 2026 and applied above: Tools menu plus an admin bar shortcut; media on a pull defaults to only changed files; retention as settings (exports 7 days, history 90); the running notice on both sites; Check now on the pairing screen; the random-suffix imports folder; "Email me when it ends" to the person who started the job; the Cloudflare rule is IP-scoped first when the other site has a stable public IP, otherwise the path plus the `x-hsm-ts` header, with a rate-limit rule and turned off afterwards (requirements decision 19, R7a amended); WP-CLI merges with unanswered conflicts stop with a list, exit non-zero and point to `--conflicts=`; "Copy for support" masks every address, host, server path, table and file name.
+
+After the security review (24 Dec), applied here: capability and nonce rules on every action, the Security history view, the receiving site's minimum backup, re-pair rules, typed check-string confirmation (commitment-based, 80 bits), discovery and redirect limits, the IP-scoped Cloudflare rule first, installer headers and profile warnings. Open for Hayden: the reviewer recommends exports kept 24 hours by default instead of 7 days (see the export screens).

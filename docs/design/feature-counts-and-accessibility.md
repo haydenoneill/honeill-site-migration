@@ -18,9 +18,8 @@ Replaces the empty `'honeill-site-migration': {}` in `lib/metrics.ts`:
 
 ```ts
 'honeill-site-migration': {
-  pushes_30d: { kind: 'count', label: 'Pushes (30 days)' },
+  pushes_30d: { kind: 'count', label: 'Pushes, including pushes carried as a pull (30 days)' },
   pulls_30d: { kind: 'count', label: 'Pulls (30 days)' },
-  push_as_pull_30d: { kind: 'count', label: 'Pushes carried as a pull (30 days)' },
   merges_30d: { kind: 'count', label: 'Merges (30 days)' },
   exports_zip_30d: { kind: 'count', label: 'ZIP exports (30 days)' },
   exports_encrypted_30d: { kind: 'count', label: 'Encrypted exports (30 days)' },
@@ -35,11 +34,7 @@ Replaces the empty `'honeill-site-migration': {}` in `lib/metrics.ts`:
   wp_cli_30d: { kind: 'count', label: 'Migrations run with WP-CLI (30 days)' },
   largest_30d: { kind: ['under 100 MB', '100 MB to 1 GB', '1 to 10 GB', 'over 10 GB'], label: 'Largest migration (30 days)' },
   connections: { kind: 'count', label: 'Connected sites' },
-  cloudflare_blocked: { kind: 'bool', label: 'Has been blocked by Cloudflare' },
-  basic_auth: { kind: 'bool', label: 'Connects to a password-protected site' },
   multisite: { kind: ['single', 'network', 'subsite moved'], label: 'Multisite use' },
-  parts_switched_off: { kind: 'count', label: 'Actions or parts switched off' },
-  locked_in_code: { kind: 'bool', label: 'Switches locked in code' },
   history_days: { kind: 'count', label: 'History kept (days)' },
   export_days: { kind: 'count', label: 'Exports kept (days)' },
 },
@@ -52,7 +47,6 @@ All of these are numbers, yes/no answers or one of a fixed set of words, so none
 | Key | Why it's worth knowing |
 |---|---|
 | `pushes_30d`, `pulls_30d`, `merges_30d` | Which actions people use, and so where testing and support effort should go. Merging is opt-in and the riskiest, so its uptake decides how much more it gets. |
-| `push_as_pull_30d` | How often hosts and firewalls block pushes (R7b). If this is high, the R7 help needs to be more prominent. |
 | `exports_zip_30d`, `exports_encrypted_30d`, `exports_sql_30d` | Which export formats are used (B9, B11, the encrypted format). The SQL one counts `.sql` and `.sql.gz` together. |
 | `imports_30d` | Import against export: whether files actually get moved between sites this way. |
 | `installer_exports_30d` | Whether the blank-server installer (E4) is worth its security cost. |
@@ -62,10 +56,7 @@ All of these are numbers, yes/no answers or one of a fixed set of words, so none
 | `profiles_run_30d`, `wp_cli_30d` | Whether profiles (W1) and WP-CLI (W2) earn their upkeep. |
 | `largest_30d` | Whether R5-sized sites are real for users. Four wide bands can't identify a site. |
 | `connections` | Typical setup (one staging site, or many). It's only a number, never which sites. |
-| `cloudflare_blocked` | Whether any job in the history was stopped by a Cloudflare challenge (R7a): the size of the Cloudflare problem. The plugin can only know it was blocked, not whether a rule was added, so it's read from the history like the rest. |
-| `basic_auth` | Use of password-protected staging (C4). |
 | `multisite` | Which of the B12 modes is used. `single` means the plugin isn't running on a network. |
-| `parts_switched_off`, `locked_in_code` | Whether the C7 switches and C7a code locks are used, which decides how much room they need on the settings screen. |
 | `history_days`, `export_days` | Whether the retention defaults (90 and 7 days) suit people, as Update Log reports its retention. |
 
 **Left out on purpose:**
@@ -74,12 +65,13 @@ All of these are numbers, yes/no answers or one of a fixed set of words, so none
 - Find-and-replace pattern types: these can describe content.
 - Anything about the other site in a connection.
 - Merge conflict counts: too revealing about content activity.
+- Anything about a site's security setup (Cloudflare blocks, pushes carried as a pull, password-protected connections, switches turned off or locked in code), dropped after the security review on 24 December: together they would describe how a site is defended.
 
 ### Privacy-policy bullet
 
 For "Feature counts" in `app/privacy/page.tsx`, in the existing voice:
 
-> **Site Migration:** how many pushes, pulls, merges, exports (by format: ZIP, encrypted or SQL), imports and runs of find and replace on its own there were in the last 30 days, how many of them stopped with an error, were cancelled or were rolled back, how many were run from a saved profile or with WP-CLI, and how many pushes had to be carried as a pull; the size of the largest migration in the last 30 days, as one of four bands; how many sites it is connected to; whether it has been blocked by Cloudflare or connected to a password-protected site; how it is used on a multisite network; how many actions or parts are switched off and whether that is locked in code; and how long history and exports are kept (never which sites, addresses, tables, files, content or settings).
+> **Site Migration:** how many pushes, pulls, merges, exports (by format: ZIP, encrypted or SQL), imports and runs of find and replace on its own there were in the last 30 days, how many of them stopped with an error, were cancelled or were rolled back, and how many were run from a saved profile or with WP-CLI; the size of the largest migration in the last 30 days, as one of four bands; how many sites it is connected to; how it is used on a multisite network; and how long history and exports are kept (never which sites, addresses, tables, files, content or settings).
 
 ### What changes together (when the counts are added)
 
@@ -134,11 +126,19 @@ These apply to every screen: Migrate, Connections, History, Settings, Diagnostic
 
 ### Disabled with a reason (C7b and elsewhere)
 
-- One pattern everywhere: the control is disabled, and its reason is the text immediately after it, linked with `aria-describedby` ("Turned off in Settings", "Locked in code by `HONEILL_SM_DISABLE`", "Not yet checked: confirm the fingerprint first"). Reasons are never only in a tooltip or `title`.
+- One pattern everywhere: the control is disabled, and its reason is the text immediately after it, linked with `aria-describedby` ("Turned off in Settings", "Locked in code by `HONEILL_SM_DISABLE`", "Not yet checked: confirm the check string first"). Reasons are never only in a tooltip or `title`.
 
-### Fingerprints (pairing, T1.1)
+### Secrets in forms (H5 of the security review)
 
-- Shown as spaced groups of characters in large monospace text, with the full value also in visually hidden text read as single characters (for example "A 7, F 3, …"), not as an `aria-label` on `<code>`, which isn't reliably read.
+- `autocomplete="new-password"` on every password field the plugin shows: the basic-auth password, the export password and the installer's database password, so the browser never fills in this site's own login.
+- `autocomplete="off"` on the pairing code, the typed confirmation and the basic-auth username.
+- A stored password is never shown or hinted at (not even its length): the field is empty with a **Replace** button.
+- Pages that show a pairing code or a generated passphrase are sent with `Cache-Control: no-store`, so Back and the browser's page cache can't show them again. No secret is ever put in a URL.
+
+### Check strings (pairing, T1.1)
+
+- An 80-bit check string from a commitment-based exchange, shown as four groups of four base32 characters in large monospace text. The person confirms by typing the whole check string shown on the other site, a normal labelled input with the same error pattern as the typed confirmation.
+- Shown with the full value also in visually hidden text read as single characters (for example "A 7, F 3, …"), not as an `aria-label` on `<code>`, which isn't reliably read.
 
 ### Targets, motion and timing
 
@@ -172,4 +172,4 @@ Findings are fixed before release, and the results are recorded with dates.
 
 ## Open questions for Hayden
 
-None. Decided 24 December 2026: follow the other plugins, so `history_days` and `export_days` are sent as Update Log sends `retention_days`.
+None. Decided 24 December 2026: follow the other plugins, so `history_days` and `export_days` are sent as Update Log sends `retention_days`. After the security review, the four counts describing a site's security setup were dropped.

@@ -22,7 +22,7 @@ Draft for the design stage (lifecycle stage 5). IDs are from [requirements](../r
 | 5 | **Profiles** | A WP list table: run, edit, duplicate, rename, delete, export and import profiles (W1–W1d), plus a **Recent** view of the last 10 migrations (B8). Empty state: "No profiles yet. Save one from Confirm on Migrate." |
 | 6 | **History** | A list table of past jobs, incoming ones included (P4, T4.5). Filters are core `subsubsub` view links (All · Into this site · From this site · Failed). Each row opens the job: steps, timings, the result, links to its log entries on Diagnostics, and Roll back (receiving site only). Also shows the backups kept and their size (S3, R6). Kept for 90 days by default (a setting). Empty state: "No migrations yet." |
 | 7 | **Connections** | Pairing codes, saved connections, each one's state (Not yet checked, Ready, Salts changed: re-pair needed), its permissions and its merge baselines setting (C1, C4–C6, T1.3, T4.1, T4.4) |
-| 8 | **Settings** | Site-wide switches, default ignore rules, what this site keeps, backups, retention (exports 7 days, history 90 days by default), compatibility mode, alerts, usage statistics as rendered by the shared `telemetry.php` (C7–C7b, M8a, M8c, S4, B7, R6, T4.5) |
+| 8 | **Settings** | Site-wide switches, default ignore rules, what this site keeps, backups, retention (exports 24 hours, history 90 days by default), compatibility mode, alerts, usage statistics as rendered by the shared `telemetry.php` (C7–C7b, M8a, M8c, S4, B7, R6, T4.5) |
 | 9 | **Diagnostics** | The shared logger tab, unchanged (plugin standard); job pages link to their entries |
 | 10 | **Help** | The standard sections, in the standard order |
 
@@ -152,7 +152,7 @@ On Live.
 
 1. Export → Format: **ZIP** (the default; works in Local; the full site, other wp-content files included, B9). Choose parts. Optional: WordPress core files (B10).
 2. Check, Plan (sizes), then **Export**. Progress. The file is built in short steps and survives a closed tab.
-3. **Done:** a **Download** button and the file size, plus "Remove the export from the server" (it is also removed automatically after 7 days by default; a setting).
+3. **Done:** a **Download** button and the file size, plus "Remove the export from the server" (it is also removed automatically after 24 hours by default; a setting).
 4. On the Mac: drag the ZIP into Local.
 5. If the site uses a theme or plugin linked to a Git checkout, the Plan says "themes/portfolio: followed link" ([spike 06](../spikes/06-zip64-into-local.md)).
 
@@ -236,6 +236,6 @@ Commands keep the plugin's slug (plugin standard). Every command obeys the switc
 
 ## Open questions for Hayden
 
-None. Decided on 24 Dec 2026 and applied above: Tools menu plus an admin bar shortcut; media on a pull defaults to only changed files; retention as settings (exports 7 days, history 90); the running notice on both sites; Check now on the pairing screen; the random-suffix imports folder; "Email me when it ends" to the person who started the job; the Cloudflare rule is IP-scoped first when the other site has a stable public IP, otherwise the path plus the `x-hsm-ts` header, with a rate-limit rule and turned off afterwards (requirements decision 19, R7a amended); WP-CLI merges with unanswered conflicts stop with a list, exit non-zero and point to `--conflicts=`; "Copy for support" masks every address, host, server path, table and file name.
+None. Decided on 24 Dec 2026 and applied above: Tools menu plus an admin bar shortcut; media on a pull defaults to only changed files; retention as settings (exports 24 hours, history 90 days); the running notice on both sites; Check now on the pairing screen; the random-suffix imports folder; "Email me when it ends" to the person who started the job; the Cloudflare rule is IP-scoped first when the other site has a stable public IP, otherwise the path plus the `x-hsm-ts` header, with a rate-limit rule and turned off afterwards (requirements decision 19, R7a amended); WP-CLI merges with unanswered conflicts stop with a list, exit non-zero and point to `--conflicts=`; "Copy for support" masks every address, host, server path, table and file name.
 
-After the security review (24 Dec), applied here: capability and nonce rules on every action, the Security history view, the receiving site's minimum backup, re-pair rules, typed check-string confirmation (commitment-based, 80 bits), discovery and redirect limits, the IP-scoped Cloudflare rule first, installer headers and profile warnings. Open for Hayden: the reviewer recommends exports kept 24 hours by default instead of 7 days (see the export screens).
+After the security review (24 Dec), applied here: capability and nonce rules on every action, the Security history view, the receiving site's minimum backup, re-pair rules, typed check-string confirmation (commitment-based, 80 bits), discovery and redirect limits, the IP-scoped Cloudflare rule first, installer headers and profile warnings. Exports are kept 24 hours by default (Hayden, after the review).

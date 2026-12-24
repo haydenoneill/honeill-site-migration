@@ -36,7 +36,7 @@ Replaces the empty `'honeill-site-migration': {}` in `lib/metrics.ts`:
   connections: { kind: 'count', label: 'Connected sites' },
   multisite: { kind: ['single', 'network', 'subsite moved'], label: 'Multisite use' },
   history_days: { kind: 'count', label: 'History kept (days)' },
-  export_days: { kind: 'count', label: 'Exports kept (days)' },
+  export_hours: { kind: 'count', label: 'Exports kept (hours)' },
 },
 ```
 
@@ -57,7 +57,7 @@ All of these are numbers, yes/no answers or one of a fixed set of words, so none
 | `largest_30d` | Whether R5-sized sites are real for users. Four wide bands can't identify a site. |
 | `connections` | Typical setup (one staging site, or many). It's only a number, never which sites. |
 | `multisite` | Which of the B12 modes is used. `single` means the plugin isn't running on a network. |
-| `history_days`, `export_days` | Whether the retention defaults (90 and 7 days) suit people, as Update Log reports its retention. |
+| `history_days`, `export_hours` | Whether the retention defaults (90 days and 24 hours) suit people, as Update Log reports its retention. |
 
 **Left out on purpose:**
 - Per-part sizes and table counts: they're fingerprintable when combined.
@@ -172,4 +172,4 @@ Findings are fixed before release, and the results are recorded with dates.
 
 ## Open questions for Hayden
 
-None. Decided 24 December 2026: follow the other plugins, so `history_days` and `export_days` are sent as Update Log sends `retention_days`. After the security review, the four counts describing a site's security setup were dropped.
+None. Decided 24 December 2026: follow the other plugins, so `history_days` and `export_hours` are sent as Update Log sends `retention_days`. After the security review, the four counts describing a site's security setup were dropped.

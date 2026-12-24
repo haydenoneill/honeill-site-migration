@@ -85,7 +85,7 @@ Before you export
    site-export-2026-12-24.zip · 8.76 GB · 82,241 files · finished in 3 min 37 s
    [Download]    (encrypted: [Download the archive] [Download the installer])
    [x] Delete it from this site after the first download   (ticked by default for unencrypted ZIPs)
-   Otherwise it's kept on this site until 31 December 2026, then deleted (Settings → Retention).  [Delete it now]
+   Otherwise it's kept on this site until 25 December 2026, 14:30, then deleted (Settings → Retention).  [Delete it now]
    To import it into Local, drag the ZIP onto Local's window.  Help: Moving a site to Local
    ```
    Encrypted done panel with the installer adds: "Upload both files to the new server's web folder and open the installer in a browser. You'll need the password." and a link to Help → Getting started → "Installing on a new server".
@@ -95,7 +95,7 @@ Before you export
 **Notes:**
 - Every export is stored under a random name in the protected storage folder (T7.1, T9.1); the friendly name (`site-export-2026-12-24.zip`) is given only in the download's `Content-Disposition`. A download is a POST with a nonce bound to the user and a capability check, streamed through PHP (ADR 0008); there is no direct link to the file.
 - The passphrase panel's page is sent with `Cache-Control: no-store`, so Back can't show it again.
-- Retention: Settings → Retention, "Remove exports after [7] days" (default 7); the date is shown, not just a number of days.
+- Retention: Settings → Retention, "Remove exports after [24] hours" (default 24, from 1 to 168); the date and time are shown, not just a number of hours.
 - Linked theme/plugin folders: shown on the plan line for that part ("followed link", architecture "Linked code folders").
 - Accessibility: Strength meter text is the label, not only a colour bar; the passphrase is shown in a `<code>` element with a "Copy" button that announces "Copied" in the live region.
 
@@ -429,7 +429,7 @@ Backups                                          (S2, R6)
   "Delete all backups" opens a confirmation page: "Delete 2 backups (3.4 GB), including the clean point? Migrations into this site can't be rolled back after this." [Delete backups] [Keep them]
 
 Retention
-  Remove exports from this site after [7] days
+  Remove exports from this site after [24] hours (1–168)
   Keep history for [90] days   (30 at least; security events are kept for at least a year)
 
 While migrating                                  (B7)
@@ -492,7 +492,7 @@ The shared Diagnostics tab unchanged (no extra filters): level and date filters,
    - Installer: sodium missing; locked after wrong passwords; files left behind.
    - After a pull you're logged out (S5).
    - Someone pushed into this site unexpectedly: revoke the connection, check History, roll back (threat model "What to do").
-4. **Privacy and your data:** what's stored (connections with encrypted secrets, history 90 days by default (security events at least a year), logs, backups up to 7 days, exports 7 days by default, merge baselines per connection); what leaves the site (only to sites you connected, encrypted; alerts to the admin email; nothing else); the standard usage statistics paragraph, and the feature-count list.
+4. **Privacy and your data:** what's stored (connections with encrypted secrets, history 90 days by default (security events at least a year), logs, backups up to 7 days, exports 24 hours by default, merge baselines per connection); what leaves the site (only to sites you connected, encrypted; alerts to the admin email; nothing else); the standard usage statistics paragraph, and the feature-count list.
 5. **For developers:** WP-CLI (`wp honeill-site-migration push|pull|export|import|find-replace|rollback|profile|connection|settings|log|log clear`, with `--merge` on push and pull (unanswered conflicts stop with a list and a non-zero exit unless `--conflicts=` is given); the command keeps the slug, as the plugin standard says), constants (`HONEILL_SM_DISABLE`), filters for the switches, actions before and after each step (W5), profile JSON schema, ignore file `.migrateignore`.
 6. **Get help:** the standard text (support forum, Copy for support, private security reports on GitHub).
 
@@ -538,4 +538,4 @@ Next
 
 None. Decided on 24 Dec 2026: "answer all with the newer one" is offered for posts and comments only when there's no baseline, and for everything when there is one; "Copy for support" masks every address, host, server path, table and file name; the Help gives the IP rule first when the other site has a stable public IP and the path plus `x-hsm-ts` header rule otherwise, with a rate-limit rule and turned off afterwards (requirements decision 19, R7a amended); the installer comes only with encrypted `.hsm` exports (T9.2).
 
-1. **Export retention:** Hayden chose 7 days. The security review recommends 24 hours by default, since an unencrypted ZIP is a whole site on the server. Exports now use random names, nonce-bound downloads and "Delete after the first download" ticked by default for ZIPs; keep 7 days, or lower the default?
+None. Export retention: 24 hours by default (Hayden, 24 Dec, after the security review), a setting from 1 to 168 hours.

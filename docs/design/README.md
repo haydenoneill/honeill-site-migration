@@ -11,7 +11,7 @@
 
 ## Decided (24 December 2026)
 
-Tools → Honeill Site Migration plus an admin-bar shortcut; media on a pull defaults to only changed files; export and history retention are settings (7 and 90 days by default); the "migration running" notice shows on both sites to administrators only; pairing uses a "Check now" button; server-folder imports go to a protected folder with a random suffix; "Email me when it ends" goes to whoever started the job. Feature counts follow the other plugins' pattern with this plugin's own counts: a 30-day window, a coarse size band, and the retention settings reported the way Update Log reports its own; the NVDA pass runs every release.
+Tools → Honeill Site Migration plus an admin-bar shortcut; media on a pull defaults to only changed files; export and history retention are settings (exports 24 hours, history 90 days by default); the "migration running" notice shows on both sites to administrators only; pairing uses a "Check now" button; server-folder imports go to a protected folder with a random suffix; "Email me when it ends" goes to whoever started the job. Feature counts follow the other plugins' pattern with this plugin's own counts: a 30-day window, a coarse size band, and the retention settings reported the way Update Log reports its own; the NVDA pass runs every release.
 
 Also decided, 24 December 2026:
 - **Cloudflare skip rule (R7a):** the fixed path plus the `x-hsm-ts` header, as spike 04 proved. It works for Local and changing home addresses, and every request on the path is still signature-checked before anything runs (T3.1). Requirements R7a was amended to match (decision 19).
@@ -30,4 +30,4 @@ A focused re-check then found two more high issues (a one-group fingerprint chec
 
 ## Open questions
 
-1. **Export retention:** you chose 7 days; the security reviewer recommends 24 hours by default, because an export is a whole site. Exports are now stored under random names, downloaded only by a signed-in, nonce-checked request, and unencrypted ZIPs are deleted after the first download by default, so 7 days is much less risky than before. Proposed: keep 7 days.
+None. Export retention: 24 hours by default, a setting from 1 to 168 hours (Hayden, 24 December 2026, after the security review).

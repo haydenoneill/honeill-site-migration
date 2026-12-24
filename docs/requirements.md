@@ -155,7 +155,7 @@ For when both sites have changed since they were last in step: a client has edit
 | R5 | Performance target | A full pull of a site with a large database and a heavy media library, which takes WP Migrate about 45 minutes in Hayden's experience, takes under half that. Measured by us on a generated test site of that size on staging, with WP Migrate timed on the same site; results in `docs/benchmarks.md` | Must |
 | R6 | Easy on hosts | Requests are small, ordinary HTTPS requests; rate limits are respected (back off on 429 and 503, following `Retry-After`); no work runs outside a migration; temporary files are removed when a step ends; at most 2 backups (S2) are kept per site (a setting from 1 to 5), each for up to 7 days, whichever limit is reached first, with their size shown | Must |
 | R7 | Blocked by a host or firewall | When a host, CDN or security plugin blocks a request, the plugin says which (from the status, headers and response), what to change and where, and offers pulling instead of pushing or export and import where those would get through. It never tries to get round a host's or firewall's block | Must |
-| R7a | Cloudflare | Every request between sites goes to one fixed path, so one Cloudflare rule can let it through. A Cloudflare block or challenge (the `cf-mitigated: challenge` header, a Cloudflare error page, a `cf-ray` header on a 403) is named as Cloudflare, with which feature blocked it where that can be told, and step-by-step fixes: a custom rule that skips the WAF and Super Bot Fight Mode for that path from the other site's IP address, or, on the free plan, turning Bot Fight Mode off for the migration because rules can't skip it | Must |
+| R7a | Cloudflare | Every request between sites goes to one fixed path, so one Cloudflare rule can let it through. A Cloudflare block or challenge (the `cf-mitigated: challenge` header, a Cloudflare error page, a `cf-ray` header on a 403) is named as Cloudflare, with which feature blocked it where that can be told, and step-by-step fixes: a custom rule that skips the WAF and Super Bot Fight Mode for that path when the request carries the plugin's `x-hsm-ts` header (it works for sites whose address changes, such as Local; every request on that path is still signature-checked before anything runs, T3.1), or, on the free plan, turning Bot Fight Mode off for the migration because rules can't skip it | Must |
 | R7b | Push carried as a pull | Where the receiving site can reach the sending site (e.g. staging to live, not Local to live), a push can run with the receiving site making the requests and the data coming back in responses, as a pull does, because firewalls inspect what is sent to a site far more than what it sends back; offered automatically when a push is blocked and a pull between the same sites works | Must |
 
 ### Honest progress and errors
@@ -245,6 +245,10 @@ For when both sites have changed since they were last in step: a client has edit
 ## Decisions (21 December 2026, from the spikes)
 
 18. A theme, plugin or must-use plugin folder that is a link (a development setup linked to a Git checkout) is sent and exported from its target, and is left alone, never replaced, on a receiving site (M10, T6.5).
+
+## Decisions (24 December 2026, design stage)
+
+19. The Cloudflare skip rule (R7a) matches the fixed path and the `x-hsm-ts` header, not the other site's IP address, as [spike 04](spikes/04-requests-through-firewalls.md) proved; it also works for Local and changing home addresses, and the route still refuses anything unsigned (T3.1). Decided by Hayden on 24 December 2026 during the design stage.
 
 ## Open questions
 
